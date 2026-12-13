@@ -3,6 +3,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/zackruce/fxckmcp/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.0.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
@@ -48,6 +49,17 @@ flowchart LR
     H[Local Browser Only] -->|Loopback + Admin Secret| I[Dark-Mode Dashboard]
     I --> E
 ```
+
+---
+
+## Download & Releases
+
+Download a standalone release archive directly from **[GitHub Releases (v1.0.0)](https://github.com/zackruce/fxckmcp/releases/tag/v1.0.0)** (zero npm dependencies, just unzip and run with Node.js 18+):
+
+- **[`fxckmcp-v1.0.0.zip`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.zip)** (Windows / cross-platform)
+- **[`fxckmcp-v1.0.0.tar.gz`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.tar.gz)** (macOS / Linux)
+
+> **Prefer automated setup?** Give `https://github.com/zackruce/fxckmcp` to your local AI and ask it to clone and set it up on your PC (it will follow [`AGENTS.md`](AGENTS.md)).
 
 ---
 
