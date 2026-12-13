@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 310" width="1200" height="310" role="img" aria-label="FxckMcp CLI Quickstart and 24x7 Headless Startup Showcase">
+  <defs>
+    <linearGradient id="termBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="100%" stop-color="#0c1324"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .mono { font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace; }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    .cursor { animation: blink 1s step-end infinite; }
+    .p { animation: pulse 1.8s ease-in-out infinite; }
+  </style>
+
+  <rect width="1200" height="310" rx="16" fill="url(#termBg)"/>
+  <rect x="0" y="0" width="1200" height="40" rx="16" fill="#0f172a"/>
+  <rect x="0" y="24" width="1200" height="16" fill="#0f172a"/>
+  <circle cx="24" cy="20" r="6" fill="#ef4444"/>
+  <circle cx="44" cy="20" r="6" fill="#f59e0b"/>
+  <circle cx="64" cy="20" r="6" fill="#22c55e"/>
+  <text x="600" y="24" text-anchor="middle" class="mono" font-size="12.5" fill="#94a3b8">fxckmcp.js — Zero-Dependency MCP Bridge · 127.0.0.1:9494</text>
+
+  <g transform="translate(1008, 9)">
+    <rect width="172" height="22" rx="11" fill="#052e16" stroke="#22c55e" stroke-opacity="0.6"/>
+    <circle cx="14" cy="11" r="3.5" fill="#4ade80" class="p"/>
+    <text x="92" y="14.5" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#86efac">TAILSCALE FUNNEL</text>
+  </g>
+
+  <g class="mono" font-size="13.5">
+    <text x="28" y="76" fill="#22d3ee">$</text>
+    <text x="50" y="76" fill="#f8fafc">node fxckmcp.js doctor</text>
+    <text x="50" y="100" fill="#4ade80">✓ Node.js 18+ OK · Git OK · Tailscale Funnel OK · Port 9494 available · 0 npm deps</text>
+
+    <text x="28" y="134" fill="#22d3ee">$</text>
+    <text x="50" y="134" fill="#f8fafc">node fxckmcp.js . --funnel</text>
+    <text x="50" y="158" fill="#a5b4fc">🔒 Loopback Dashboard: http://127.0.0.1:9494/ (Folder Jail ON · Shell OFF)</text>
+    <text x="50" y="182" fill="#38bdf8">🌐 Permanent MCP URL: https://&lt;your-pc&gt;.&lt;tailnet&gt;.ts.net/mcp/&lt;token&gt;</text>
+
+    <text x="28" y="216" fill="#22d3ee">$</text>
+    <text x="50" y="216" fill="#f8fafc">node fxckmcp.js install-autostart /path/to/projects --funnel</text>
+    <text x="50" y="240" fill="#4ade80">✓ Installed 24x7 headless boot watchdog (Windows VBS / macOS LaunchAgent / Linux systemd)</text>
+
+    <text x="28" y="276" fill="#22d3ee">$</text>
+    <text x="50" y="276" fill="#94a3b8">ready — paste MCP URL into Claude Web, ChatGPT, or Gemini Web</text>
+    <rect x="556" y="262" width="9" height="17" fill="#34d399" class="cursor"/>
+  </g>
+
+  <rect x="1" y="1" width="1198" height="308" rx="16" fill="none" stroke="#ffffff" stroke-opacity="0.1" stroke-width="1.5"/>
+</svg>

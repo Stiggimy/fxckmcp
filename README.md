@@ -9,13 +9,16 @@
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20SSE%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
-  <img src="https://img.shields.io/badge/Stress%20Test-1%2C765%20req%2Fs%20%7C%200%20errors-10b981.svg" alt="Benchmarks">
+  <img src="https://img.shields.io/badge/Stress%20Test-1%2C791%20req%2Fs%20%7C%200%20errors-10b981.svg" alt="Benchmarks">
 </p>
 
 <p align="center">
   <a href="#download--releases">Download &amp; Releases</a> &bull;
-  <a href="#quick-start">Quick Start</a> &bull;
-  <a href="#security-model">Security</a> &bull;
+  <a href="#60-second-quick-start">Quick Start</a> &bull;
+  <a href="#tailscale-funnel-vs-cloudflare-quick-tunnel-read-this-first">Tailscale vs. Cloudflare</a> &bull;
+  <a href="#connecting-your-web-ai-step-by-step">Connect Web AI</a> &bull;
+  <a href="#security-model--quick-preset-modes">Security</a> &bull;
+  <a href="#stress-test--compression-benchmarks">Benchmarks</a> &bull;
   <a href="AGENTS.md">AGENTS.md</a> &bull;
   <a href="llms.txt">llms.txt</a>
 </p>
@@ -46,6 +49,11 @@ Most people already pay for Claude, ChatGPT, or Gemini in their browser. You sho
   <img src="docs/architecture.svg" alt="FxckMcp Architecture and Security Boundary" width="100%" />
 </p>
 
+<details>
+<summary><strong>🗺️ Expand Interactive Mermaid Architecture Flowchart</strong></summary>
+
+<br />
+
 ```mermaid
 flowchart LR
     A[Claude Web / ChatGPT / Gemini Web] -->|HTTPS + Bearer or OAuth 2.1| B{Encrypted Tunnel}
@@ -58,6 +66,8 @@ flowchart LR
     H[Local Browser Only] -->|Loopback + Admin Secret| I[Dark-Mode Dashboard]
     I --> E
 ```
+
+</details>
 
 ---
 
@@ -73,6 +83,10 @@ Download a standalone release archive directly from **[GitHub Releases (v1.0.0)]
 ---
 
 ## 60-Second Quick Start
+
+<p align="center">
+  <img src="docs/terminal.svg" alt="FxckMcp CLI Quickstart and 24x7 Headless Startup Showcase" width="100%" />
+</p>
 
 ### Prerequisite
 Install **Node.js 18 or newer** from [nodejs.org](https://nodejs.org/). That's it.
@@ -117,7 +131,10 @@ FxckMcp supports two free ways to give your browser AI a secure HTTPS link to yo
 
 > **TL;DR for beginners:** Use `--cloudflare` if you just want to test FxckMcp right now in 10 seconds. As soon as you like it, spend 2 minutes setting up **Tailscale Funnel** so you never have to copy-paste a connector URL again.
 
-### Beginner Step-by-Step: Setting Up Tailscale Funnel (2 Minutes)
+<details open>
+<summary><strong>🧭 Beginner Step-by-Step: Setting Up Tailscale Funnel (2 Minutes)</strong></summary>
+
+<br />
 
 1. Download and install Tailscale from **[tailscale.com/download](https://tailscale.com/download)** and sign in with Google, GitHub, or Microsoft.
 2. Open the **[Tailscale Admin Console -> DNS](https://login.tailscale.com/admin/dns)** and turn on **MagicDNS** and **HTTPS Certificates**.
@@ -132,31 +149,51 @@ FxckMcp supports two free ways to give your browser AI a secure HTTPS link to yo
    ```
 5. Copy the permanent `https://<your-pc>.<your-tailnet>.ts.net/mcp/<token>` URL from the FxckMcp dashboard. It will **never change again**.
 
+</details>
+
 ---
 
 ## Connecting Your Web AI (Step-by-Step)
 
-Once FxckMcp is running, open the local dashboard (`http://127.0.0.1:9494/`), click **Copy MCP URL**, and follow the tab for your AI:
+Once FxckMcp is running, open the local dashboard (`http://127.0.0.1:9494/`), click **Copy MCP URL**, and expand the guide for your AI:
 
-### 1. Claude Web (`claude.ai`)
+<details open>
+<summary><strong>🟠 1. Claude Web (<code>claude.ai</code>)</strong></summary>
+
+<br />
+
 1. Go to **claude.ai** -> **Settings** -> **Connectors** -> **Add custom connector**.
 2. Set **Name** to `FxckMcp`.
 3. Paste your **MCP URL** into the URL box.
 4. Leave OAuth Client ID / Secret blank (authentication is already handled via the token in the URL or automatic OAuth 2.1 discovery) and click **Add**.
 5. Open a new chat and say: *"List the files in my current project folder."*
 
-### 2. ChatGPT (`chatgpt.com`)
+</details>
+
+<details>
+<summary><strong>🟢 2. ChatGPT (<code>chatgpt.com</code>)</strong></summary>
+
+<br />
+
 1. Go to **chatgpt.com** -> **Settings** -> **Connectors** (enable **Developer Mode** if shown).
 2. Click **Create** / **Add MCP Server** and name it `FxckMcp`.
 3. Paste your **MCP URL**.
 4. Choose **No Auth** (token is in the URL) or **OAuth** (FxckMcp implements full OAuth 2.1 + PKCE dynamic client registration automatically).
 5. Enable `FxckMcp` in a chat and ask ChatGPT to inspect your repo.
 
-### 3. Gemini Web
+</details>
+
+<details>
+<summary><strong>🔵 3. Gemini Web</strong></summary>
+
+<br />
+
 1. Open your Gemini MCP connector settings and click **Add MCP Server**.
 2. Paste your **MCP URL**.
 3. Keep **Auto-Approve Hints** enabled in the FxckMcp dashboard so Gemini can chain read/edit/test calls smoothly without stalling on repetitive confirmation prompts.
 4. FxckMcp automatically caps shell commands at **55 seconds** and gzip-compresses responses so Gemini never hits its 60-second `DEADLINE_EXCEEDED` timeout.
+
+</details>
 
 ---
 
@@ -192,16 +229,27 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 | **Jailed Coding** | Yes | Inside project only | Inside project only | **Enforced** | Day-to-day coding, debugging, running unit tests |
 | **Full PC Mode** | Anywhere | Anywhere | Anywhere | Disabled | Power users automating across drives (`--dangerously-skip-jail`) |
 
-### Built-in Hardening
+<details>
+<summary><strong>🛡️ Built-in Security Hardening Details</strong></summary>
+
+<br />
+
 - **Loopback-Only Dashboard:** `/` and `/api/*` reject any request with tunnel/proxy headers (`X-Forwarded-For`, `CF-Ray`, `Tailscale-User-Login`) and require a per-process 256-bit `x-fxckmcp-admin` secret.
 - **Symlink & Null-Byte Jail:** `resolveInProject()` resolves real paths and blocks `../`, absolute escapes, symlinks pointing outside the project, and null bytes.
 - **Git Internal Write Guard:** When shell is disabled, writes to `.git/config`, `.git/hooks/*`, and `.gitmodules` are blocked to prevent command-execution smuggling.
 - **SSRF Protection:** `fetch_url` only allows `https://` and blocks localhost, private RFC1918 IPv4, link-local (`169.254.x.x`), and private IPv6 after DNS resolution.
 - **Browser Hardening:** Blocks Private Network Access (PNA) preflights, DNS-rebinding `Host` headers, and cross-site loopback POSTs.
 
+</details>
+
 ---
 
-## All 18 Built-In Tools
+## All 18 Built-In Tools & CLI Reference
+
+<details>
+<summary><strong>🧰 Expand All 18 Built-In PC Tools</strong></summary>
+
+<br />
 
 | Category | Tool | Description |
 | :--- | :--- | :--- |
@@ -224,9 +272,12 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 | **Workspace** | `get_current_project` | Return the active project folder |
 | | `set_project` | Switch active folder (hidden & blocked while Folder Jail is active) |
 
----
+</details>
 
-## CLI Reference
+<details>
+<summary><strong>⌨️ Expand Full CLI Reference & Flags</strong></summary>
+
+<br />
 
 ```bash
 node fxckmcp.js [project-folder] [options]
@@ -250,6 +301,8 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 | `--dangerously-skip-jail` | Disable Folder Jail (Full PC Mode) |
 | `--token <secret>` | Provide a custom bearer token |
 | `--rotate-token` | Generate and save a new random bearer token in `~/.fxckmcp/token` |
+
+</details>
 
 ---
 
@@ -278,10 +331,10 @@ Verified via `npm test` (`node test/stress_test.js`) covering 17 end-to-end func
 | :--- | :--- |
 | **Test Suite** | **17 / 17 passed (0 errors)** |
 | **Concurrency** | **20 parallel workers** (120 MCP calls) + **12 concurrent SSE streams** |
-| **Throughput** | **1,765 req/s** |
+| **Throughput** | **1,791 req/s** |
 | **Latency** | **11 ms p50** / **16 ms p95** / **16 ms p99** |
 | **Gzip Compression** | **91% payload reduction** (38.3 KB raw JSON -> 3.35 KB wire) |
-| **Runtime** | Node.js v24.19.0, 0 external npm dependencies |
+| **Runtime** | Node.js 18+, 0 external npm dependencies |
 
 Run the exact same benchmark on your own machine anytime:
 ```bash
@@ -292,17 +345,29 @@ npm test
 
 ## FAQ
 
-**Q: Can someone on the internet open my FxckMcp dashboard?**
+<details>
+<summary><strong>Can someone on the internet open my FxckMcp dashboard?</strong></summary>
+
 No. The dashboard (`/`) and all `/api/*` endpoints strictly reject any request that arrives through a tunnel or proxy header and require a per-process secret only served on `127.0.0.1`.
+</details>
 
-**Q: Where is my token stored?**
+<details>
+<summary><strong>Where is my token stored?</strong></summary>
+
 In `~/.fxckmcp/token` (with `0600` permissions). Pass `--rotate-token` anytime to invalidate the old token and generate a new one.
+</details>
 
-**Q: Why is Shell off by default?**
+<details>
+<summary><strong>Why is Shell off by default?</strong></summary>
+
 Most coding and document tasks only need file reads, searches, and edits. Keeping Shell opt-in means an AI can never run commands unless you explicitly flip **Enable Shell** in the dashboard or pass `--enable-shell`.
+</details>
 
-**Q: Why did my Cloudflare URL stop working after I restarted my PC?**
+<details>
+<summary><strong>Why did my Cloudflare URL stop working after I restarted my PC?</strong></summary>
+
 Cloudflare Quick Tunnels generate a brand-new random `*.trycloudflare.com` URL on every launch. Switch to **Tailscale Funnel** (`--funnel`) for one permanent URL that survives restarts forever.
+</details>
 
 ---
 
