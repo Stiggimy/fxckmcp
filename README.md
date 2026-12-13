@@ -3,12 +3,21 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zackruce/fxckmcp/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/Release-v1.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.0.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.0.0"></a>
+  <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20SSE%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
   <img src="https://img.shields.io/badge/Stress%20Test-1%2C765%20req%2Fs%20%7C%200%20errors-10b981.svg" alt="Benchmarks">
+</p>
+
+<p align="center">
+  <a href="#download--releases">Download &amp; Releases</a> &bull;
+  <a href="#quick-start">Quick Start</a> &bull;
+  <a href="#security-model">Security</a> &bull;
+  <a href="AGENTS.md">AGENTS.md</a> &bull;
+  <a href="llms.txt">llms.txt</a>
 </p>
 
 # FxckMcp
@@ -54,7 +63,7 @@ flowchart LR
 
 ## Download & Releases
 
-Download a standalone release archive directly from **[GitHub Releases (v1.0.0)](https://github.com/zackruce/fxckmcp/releases/tag/v1.0.0)** (zero npm dependencies, just unzip and run with Node.js 18+):
+Download a standalone release archive directly from **[GitHub Releases (v1.0.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
 
 - **[`fxckmcp-v1.0.0.zip`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.zip)** (Windows / cross-platform)
 - **[`fxckmcp-v1.0.0.tar.gz`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.tar.gz)** (macOS / Linux)
