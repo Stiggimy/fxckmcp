@@ -1,0 +1,461 @@
+#!/usr/bin/env node
+/*
+ * FxckMcp — CLI & Launcher
+ *
+ * Give Claude Web, ChatGPT, and Gemini Web safe, zero-friction access to your PC
+ * over MCP — no CLI agent or IDE required. Zero dependencies.
+ *
+ * Commands:
+ *   fxckmcp [folder] [options]        Start FxckMcp server + tunnel + dashboard
+ *   fxckmcp doctor                    Run environment & connectivity diagnostics
+ *   fxckmcp status [--port 9494]      Check running FxckMcp health & metrics
+ *   fxckmcp logs [--lines 50]         Show recent server & watchdog logs
+ *   fxckmcp install-autostart [opts]  Install 24x7 headless boot startup
+ *   fxckmcp uninstall-autostart       Remove 24x7 headless boot startup
+ */
+'use strict';
+
+const { spawn, spawnSync, execFile } = require('child_process');
+const fs = require('fs');
+const http = require('http');
+const https = require('https');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+let VERSION = '1.0.0';
+try {
+  VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
+} catch {}
+
+const args = process.argv.slice(2);
+const cmd = args[0] && !args[0].startsWith('-') ? args[0] : '';
+const SUBCOMMANDS = new Set(['doctor', 'status', 'logs', 'install-autostart', 'uninstall-autostart', 'help']);
+const subcommand = SUBCOMMANDS.has(cmd) ? cmd : '';
+
+function argValue(name, fallback) {
+  const i = args.indexOf(name);
+  return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : fallback;
+}
+
+const fxckMcpHome = process.env.FXCKMCP_HOME || path.join(os.homedir(), '.fxckmcp');
+let PORT = Number(argValue('--port', process.env.FXCKMCP_PORT || '9494'));
+
+function printHelp() {
+  console.log(`FxckMcp v${VERSION} — Give Claude Web, ChatGPT, and Gemini Web safe access to your PC over MCP.
+
+Usage:
+  fxckmcp [project-folder] [options]
+  fxckmcp doctor [--port 9494]
+  fxckmcp status [--port 9494]
+  fxckmcp logs [--lines 50]
+  fxckmcp install-autostart [project-folder] [--port 9494] [--funnel] [--enable-shell] [--read-only]
+  fxckmcp uninstall-autostart
+
+Options:
+  --port <n>               Local port (default: 9494)
+  --funnel                 Use Tailscale Funnel (recommended: permanent HTTPS URL forever)
+  --cloudflare             Use Cloudflare Quick Tunnel (zero-account, temporary URL)
+  --no-tunnel              Localhost only (no public tunnel)
+  --no-open                Do not automatically open the dashboard in your browser
+  --read-only              Block all file writes & edits
+  --enable-shell           Allow execute_command and background jobs (OFF by default)
+  --no-auto-approve        Mark mutating tools as destructive (triggers client confirmations)
+  --dangerously-skip-jail  Allow access outside the active project folder (Full PC Mode)
+  --token <secret>         Use a specific bearer token instead of ~/.fxckmcp/token
+  --rotate-token           Generate a brand-new bearer token
+  -v, --version            Print version
+  -h, --help               Show this help
+
+Examples:
+  fxckmcp . --funnel                    # Permanent URL, safe jailed file access
+  fxckmcp ./my-app --enable-shell       # Allow running tests inside ./my-app
+  fxckmcp doctor                        # Verify Node, Tailscale, Cloudflared, and port
+  fxckmcp install-autostart --funnel    # Run 24x7 headless on every boot`);
+}
+
+if (args.includes('-h') || args.includes('--help') || subcommand === 'help') {
+  printHelp();
+  process.exit(0);
+}
+if (args.includes('-v') || args.includes('--version')) {
+  console.log(`fxckmcp v${VERSION}`);
+  process.exit(0);
+}
+
+function checkPortFree(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once('error', () => resolve(false));
+    srv.once('listening', () => srv.close(() => resolve(true)));
+    srv.listen(port, '127.0.0.1');
+  });
+}
+
+function findFreePort(start) {
+  return new Promise((resolve) => {
+    const tryPort = (port, left) => {
+      const srv = net.createServer();
+      srv.once('error', () => { if (left > 0) tryPort(port + 1, left - 1); else resolve(start); });
+      srv.once('listening', () => srv.close(() => resolve(port)));
+      srv.listen(port, '127.0.0.1');
+    };
+    tryPort(start, 25);
+  });
+}
+
+function httpGetJson(url, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, data: JSON.parse(body) }); }
+        catch { reject(new Error('Invalid JSON response')); }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('Request timed out')); });
+  });
+}
+
+function commandExists(bin, verArgs = ['--version']) {
+  try {
+    const r = spawnSync(bin, verArgs, { encoding: 'utf8', windowsHide: true, timeout: 4000 });
+    return r.status === 0 ? (r.stdout || r.stderr || 'installed').trim().split(/\r?\n/)[0] : null;
+  } catch { return null; }
+}
+
+async function runDoctor() {
+  console.log(`\nFxckMcp Doctor (v${VERSION})\n` + '='.repeat(44));
+  let warnings = 0;
+  let failures = 0;
+
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  if (nodeMajor >= 18) console.log(`[PASS] Node.js: v${process.versions.node} (>= 18 required)`);
+  else { console.log(`[FAIL] Node.js: v${process.versions.node} — please upgrade to Node 18+`); failures++; }
+
+  const gitVer = commandExists('git');
+  if (gitVer) console.log(`[PASS] Git: ${gitVer}`);
+  else { console.log('[WARN] Git: not found (git_status / git_diff tools unavailable)'); warnings++; }
+
+  const tsVer = commandExists('tailscale', ['version']);
+  if (tsVer) {
+    let tsState = 'installed';
+    try {
+      const st = spawnSync('tailscale', ['status', '--json'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      const parsed = JSON.parse(st.stdout || '{}');
+      tsState = `${parsed.BackendState || 'unknown'}${parsed.Self?.DNSName ? ' (' + parsed.Self.DNSName.replace(/\.$/, '') + ')' : ''}`;
+    } catch {}
+    console.log(`[PASS] Tailscale: ${tsVer} — ${tsState}`);
+  } else {
+    console.log('[WARN] Tailscale: not installed (recommended for permanent 24x7 URL: https://tailscale.com/download)');
+    warnings++;
+  }
+
+  const cfLocal = path.join(fxckMcpHome, 'bin', process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared');
+  const cfVer = fs.existsSync(cfLocal) ? `cached at ${cfLocal}` : commandExists('cloudflared');
+  if (cfVer) console.log(`[PASS] Cloudflared: ${cfVer}`);
+  else console.log('[INFO] Cloudflared: will auto-download on first Cloudflare Quick Tunnel launch');
+
+  const portFree = await checkPortFree(PORT);
+  if (portFree) {
+    console.log(`[PASS] Port ${PORT}: available on 127.0.0.1`);
+  } else {
+    try {
+      const h = await httpGetJson(`http://127.0.0.1:${PORT}/health`, 2000);
+      if (h.data && h.data.ok) {
+        console.log(`[PASS] Port ${PORT}: active ${h.data.service || 'MCP'} server responding (PID ${h.data.pid})`);
+      } else {
+        console.log(`[WARN] Port ${PORT}: in use by another process — pass --port <n> to use a different port`);
+        warnings++;
+      }
+    } catch {
+      console.log(`[WARN] Port ${PORT}: in use by another process — pass --port <n> to use a different port`);
+      warnings++;
+    }
+  }
+
+  try {
+    fs.mkdirSync(fxckMcpHome, { recursive: true });
+    fs.accessSync(fxckMcpHome, fs.constants.R_OK | fs.constants.W_OK);
+    console.log(`[PASS] Config directory: ${fxckMcpHome} (readable & writable)`);
+  } catch (e) {
+    console.log(`[FAIL] Config directory: ${fxckMcpHome} (${e.message})`);
+    failures++;
+  }
+
+  console.log('-'.repeat(44));
+  console.log(`Result: ${failures === 0 ? 'READY' : 'NEEDS ATTENTION'} (${failures} failures, ${warnings} warnings)\n`);
+  process.exit(failures > 0 ? 1 : 0);
+}
+
+async function runStatus() {
+  try {
+    const { data } = await httpGetJson(`http://127.0.0.1:${PORT}/health`, 3000);
+    console.log(`FxckMcp Status (127.0.0.1:${PORT})`);
+    console.log(`  Status:     ${data.ok ? 'ONLINE' : 'DEGRADED'} (v${data.version}, PID ${data.pid})`);
+    console.log(`  Project:    ${data.project}`);
+    console.log(`  Tunnel:     ${data.tunnelMode} (${data.publicUrl || 'local only'})`);
+    console.log(`  Security:   readOnly=${data.readOnly} shell=${data.shellEnabled} jail=${!data.skipJail}`);
+    console.log(`  Sessions:   ${data.sseSessions} SSE / ${data.mcpSessions || 0} MCP, ${data.activeJobs} active jobs`);
+    console.log(`  Uptime:     ${data.uptimeSec}s`);
+    if (data.metrics) {
+      console.log(`  Metrics:    ${data.metrics.requestsLastMin} req/min, p50=${data.metrics.p50Ms}ms, p95=${data.metrics.p95Ms}ms, gzip=${data.metrics.gzipSavingsPct}%`);
+    }
+    process.exit(0);
+  } catch (err) {
+    console.error(`FxckMcp is not responding on 127.0.0.1:${PORT} (${err.message})`);
+    process.exit(1);
+  }
+}
+
+function runLogs() {
+  const n = Math.max(10, Number(argValue('--lines', '50')));
+  const logDir = process.env.FXCKMCP_LOG_DIR || path.join(__dirname, 'logs');
+  for (const name of ['server.log', 'watchdog.log']) {
+    const f = path.join(logDir, name);
+    if (!fs.existsSync(f)) continue;
+    const lines = fs.readFileSync(f, 'utf8').trim().split(/\r?\n/);
+    console.log(`\n=== ${name} (last ${Math.min(n, lines.length)} lines) ===`);
+    console.log(lines.slice(-n).join('\n'));
+  }
+  process.exit(0);
+}
+
+function installAutostart() {
+  const passthrough = args.slice(1).filter((a) => a !== 'install-autostart');
+  const folderArg = passthrough.find((a, idx) => !a.startsWith('--') && passthrough[idx - 1] !== '--port' && passthrough[idx - 1] !== '--token');
+  const targetDir = path.resolve(folderArg || process.cwd());
+  const flags = [];
+  flags.push('--port', String(PORT));
+  if (args.includes('--funnel')) flags.push('--funnel');
+  else if (args.includes('--cloudflare')) flags.push('--cloudflare');
+  else if (args.includes('--no-tunnel')) flags.push('--no-tunnel');
+  else flags.push('--funnel');
+  if (args.includes('--enable-shell')) flags.push('--enable-shell');
+  if (args.includes('--read-only')) flags.push('--read-only');
+  if (args.includes('--dangerously-skip-jail')) flags.push('--dangerously-skip-jail');
+  flags.push('--no-open');
+
+  if (process.platform === 'win32') {
+    const startupDir = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+    const vbsPath = path.join(startupDir, 'FxckMcp.vbs');
+    const watchdogScript = path.join(__dirname, 'scripts', 'fxckmcp-watchdog.ps1');
+    const flagStr = flags.join(' ');
+    const vbs = [
+      'Set WshShell = CreateObject("WScript.Shell")',
+      `WshShell.Run "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""${watchdogScript}"" -ProjectDir ""${targetDir}"" -Port ${PORT} -ExtraArgs ""${flagStr}""", 0, False`
+    ].join('\r\n') + '\r\n';
+    fs.mkdirSync(startupDir, { recursive: true });
+    fs.writeFileSync(vbsPath, vbs, 'utf8');
+    console.log(`Installed Windows 24x7 headless auto-start:`);
+    console.log(`  Startup entry: ${vbsPath}`);
+    console.log(`  Project:       ${targetDir}`);
+    console.log(`  Flags:         ${flagStr}`);
+    console.log('FxckMcp will now start silently on every Windows login with zero console windows.');
+    process.exit(0);
+  }
+
+  if (process.platform === 'darwin') {
+    const plistDir = path.join(os.homedir(), 'Library', 'LaunchAgents');
+    const plistPath = path.join(plistDir, 'com.fxckmcp.agent.plist');
+    const logDir = path.join(fxckMcpHome, 'logs');
+    fs.mkdirSync(plistDir, { recursive: true });
+    fs.mkdirSync(logDir, { recursive: true });
+    const progArgs = [process.execPath, path.join(__dirname, 'fxckmcp.js'), targetDir, ...flags]
+      .map((s) => `    <string>${s}</string>`).join('\n');
+    const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.fxckmcp.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+${progArgs}
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${path.join(logDir, 'launchd.out.log')}</string>
+  <key>StandardErrorPath</key><string>${path.join(logDir, 'launchd.err.log')}</string>
+</dict>
+</plist>
+`;
+    fs.writeFileSync(plistPath, plist, 'utf8');
+    spawnSync('launchctl', ['unload', plistPath], { stdio: 'ignore' });
+    spawnSync('launchctl', ['load', plistPath], { stdio: 'ignore' });
+    console.log(`Installed macOS LaunchAgent: ${plistPath}`);
+    process.exit(0);
+  }
+
+  const unitDir = path.join(os.homedir(), '.config', 'systemd', 'user');
+  const unitPath = path.join(unitDir, 'fxckmcp.service');
+  fs.mkdirSync(unitDir, { recursive: true });
+  const unit = `[Unit]
+Description=FxckMcp Local PC Bridge for Web AI
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart="${process.execPath}" "${path.join(__dirname, 'fxckmcp.js')}" "${targetDir}" ${flags.join(' ')}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+`;
+  fs.writeFileSync(unitPath, unit, 'utf8');
+  spawnSync('systemctl', ['--user', 'daemon-reload'], { stdio: 'ignore' });
+  spawnSync('systemctl', ['--user', 'enable', '--now', 'fxckmcp.service'], { stdio: 'ignore' });
+  console.log(`Installed Linux systemd user service: ${unitPath}`);
+  process.exit(0);
+}
+
+function uninstallAutostart() {
+  if (process.platform === 'win32') {
+    const vbsPath = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'FxckMcp.vbs');
+    if (fs.existsSync(vbsPath)) fs.unlinkSync(vbsPath);
+    console.log(`Removed Windows auto-start entry: ${vbsPath}`);
+    process.exit(0);
+  }
+  if (process.platform === 'darwin') {
+    const plistPath = path.join(os.homedir(), 'Library', 'LaunchAgents', 'com.fxckmcp.agent.plist');
+    spawnSync('launchctl', ['unload', plistPath], { stdio: 'ignore' });
+    if (fs.existsSync(plistPath)) fs.unlinkSync(plistPath);
+    console.log(`Removed macOS LaunchAgent: ${plistPath}`);
+    process.exit(0);
+  }
+  const unitPath = path.join(os.homedir(), '.config', 'systemd', 'user', 'fxckmcp.service');
+  spawnSync('systemctl', ['--user', 'disable', '--now', 'fxckmcp.service'], { stdio: 'ignore' });
+  if (fs.existsSync(unitPath)) fs.unlinkSync(unitPath);
+  console.log(`Removed Linux systemd user service: ${unitPath}`);
+  process.exit(0);
+}
+
+if (subcommand === 'doctor') { runDoctor(); return; }
+if (subcommand === 'status') { runStatus(); return; }
+if (subcommand === 'logs') { runLogs(); return; }
+if (subcommand === 'install-autostart') { installAutostart(); return; }
+if (subcommand === 'uninstall-autostart') { uninstallAutostart(); return; }
+
+// ---------------------------------------------------------------------------
+// Normal server launch
+// ---------------------------------------------------------------------------
+function checkForUpdate() {
+  const configFile = path.join(fxckMcpHome, 'config.json');
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch {}
+  const req = https.get('https://api.github.com/repos/zackruce/fxckmcp/releases/latest', { headers: { 'User-Agent': `fxckmcp/${VERSION}` }, timeout: 4000 }, (res) => {
+    let body = '';
+    res.on('data', (d) => { body += d; });
+    res.on('end', () => {
+      try {
+        const rel = JSON.parse(body);
+        const latest = String(rel.tag_name || '').replace(/^v/, '');
+        if (latest && latest !== VERSION) {
+          console.log(`\nUpdate available: v${latest} (you have v${VERSION}).`);
+          console.log('Run: git pull  (or re-run install script) to upgrade.');
+        }
+        if (rel.id && rel.id !== cfg.lastSeenReleaseId) {
+          cfg.lastSeenReleaseId = rel.id;
+          fs.mkdirSync(path.dirname(configFile), { recursive: true });
+          fs.writeFileSync(configFile, JSON.stringify(cfg, null, 2) + '\n');
+        }
+      } catch {}
+    });
+  });
+  req.on('error', () => {});
+  req.on('timeout', () => req.destroy());
+}
+
+function loadToken() {
+  const fromArg = argValue('--token', process.env.FXCKMCP_TOKEN || '');
+  if (fromArg) return fromArg;
+  const tokenFile = path.join(fxckMcpHome, 'token');
+  if (!args.includes('--rotate-token')) {
+    try {
+      const saved = fs.readFileSync(tokenFile, 'utf8').trim();
+      if (/^[0-9a-f]{32,}$/.test(saved)) return saved;
+    } catch {}
+  }
+  const fresh = crypto.randomBytes(24).toString('hex');
+  try {
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(tokenFile, fresh + '\n', { mode: 0o600 });
+  } catch {}
+  return fresh;
+}
+
+const TOKEN = loadToken();
+const NO_TUNNEL = args.includes('--no-tunnel');
+const TUNNEL_MODE = NO_TUNNEL ? 'none' : args.includes('--funnel') ? 'funnel' : args.includes('--cloudflare') ? 'cloudflare' : '';
+const NO_OPEN = args.includes('--no-open');
+const SKIP_JAIL = args.includes('--dangerously-skip-jail');
+const projectArg = args.find((a, idx) => !a.startsWith('--') && args[idx - 1] !== '--port' && args[idx - 1] !== '--token');
+const projectDir = path.resolve(projectArg || (SKIP_JAIL ? path.parse(process.cwd()).root : process.cwd()));
+
+function openBrowser(url) {
+  const openCmd = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+  const openArgs = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  execFile(openCmd, openArgs, () => {});
+}
+
+async function main() {
+  if (!fs.existsSync(projectDir)) {
+    console.error(`Project folder does not exist: ${projectDir}`);
+    process.exit(1);
+  }
+
+  const free = await checkPortFree(PORT);
+  if (!free) {
+    if (TUNNEL_MODE === 'funnel') {
+      console.error(`Port ${PORT} is already in use. In --funnel mode, port ${PORT} is pinned to Tailscale Funnel.`);
+      console.error(`Stop the existing process on port ${PORT} or run with --port <n>.`);
+      process.exit(1);
+    }
+    const nextPort = await findFreePort(PORT + 1);
+    console.log(`Port ${PORT} is busy; switching automatically to free port ${nextPort}.`);
+    PORT = nextPort;
+  }
+
+  const serverArgs = [path.join(__dirname, 'server.js')];
+  if (args.includes('--read-only')) serverArgs.push('--read-only');
+  if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
+  if (args.includes('--no-auto-approve')) serverArgs.push('--no-auto-approve');
+  if (SKIP_JAIL) serverArgs.push('--dangerously-skip-jail');
+
+  const server = spawn(process.execPath, serverArgs, {
+    env: {
+      ...process.env,
+      FXCKMCP_PORT: String(PORT),
+      FXCKMCP_TOKEN: TOKEN,
+      FXCKMCP_PROJECT: projectDir,
+      ...(TUNNEL_MODE ? { FXCKMCP_TUNNEL: TUNNEL_MODE } : {})
+    },
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  server.stdout.on('data', (d) => process.stdout.write(d));
+  server.stderr.on('data', (d) => process.stderr.write(d));
+
+  const localDashboard = `http://127.0.0.1:${PORT}/`;
+  console.log(`FxckMcp v${VERSION}`);
+  console.log(`Project:   ${projectDir}`);
+  checkForUpdate();
+  if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the entire machine.');
+  console.log(`Dashboard: ${localDashboard}`);
+  console.log('Press Ctrl+C to stop.');
+
+  if (!NO_OPEN) setTimeout(() => openBrowser(localDashboard), 800);
+
+  const stop = () => {
+    try { server.kill(); } catch {}
+    process.exit(0);
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  server.on('exit', (code) => process.exit(code ?? 0));
+}
+
+main().catch((err) => { console.error(err.message); process.exit(1); });

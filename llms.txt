@@ -1,0 +1,21 @@
+# FxckMcp
+
+> Give Claude Web, ChatGPT, and Gemini Web safe, zero-friction access to your PC over MCP — no CLI agent or IDE required. Zero dependencies.
+
+## Key Links
+- Repository: https://github.com/zackruce/fxckmcp
+- Main README: https://github.com/zackruce/fxckmcp/blob/main/README.md
+- Server Implementation: https://github.com/zackruce/fxckmcp/blob/main/server.js
+- CLI Launcher & Doctor: https://github.com/zackruce/fxckmcp/blob/main/fxckmcp.js
+- Dashboard UI: https://github.com/zackruce/fxckmcp/blob/main/dashboard.js
+- Automated Test & Stress Suite: https://github.com/zackruce/fxckmcp/blob/main/test/stress_test.js
+
+## What FxckMcp Solves
+Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for Claude Code, Codex, or heavy IDE agents just to let their AI read files, edit code, check git diffs, or run tests on their own PC. FxckMcp is a single zero-dependency Node.js server that exposes 18 local PC tools over Model Context Protocol (Streamable HTTP `/mcp`, legacy `/sse` + `/messages`, and OAuth 2.1 + PKCE) with a dark-mode local dashboard, security presets, and 24x7 headless boot startup.
+
+## Core Features
+- 18 built-in tools: `read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `list_directory`, `search_files`, `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `fetch_url`, `get_current_project`, `set_project`.
+- Tunnel support: Tailscale Funnel (recommended permanent URL forever, zero bot-blocking) and Cloudflare Quick Tunnel (zero-account instant trial, temporary URL).
+- Security guardrails: Folder jail (symlink + null-byte hardened), Shell OFF by default, Read-Only mode, SSRF protection, loopback-only dashboard control plane, browser PNA/DNS-rebinding protection.
+- Performance: Gzip compression (91% reduction on large payloads), TCP_NODELAY, 55s shell timeout (prevents Gemini Web 60s DEADLINE_EXCEEDED), 50 MB body limit, 1,765 req/s stress-tested throughput with 0 errors.
+- CLI: `fxckmcp doctor`, `fxckmcp status`, `fxckmcp logs`, `fxckmcp install-autostart`, `fxckmcp uninstall-autostart`.

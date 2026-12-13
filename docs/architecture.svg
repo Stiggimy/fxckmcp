@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 440" width="1160" height="440">
+  <defs>
+    <linearGradient id="bgA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090b10"/>
+      <stop offset="100%" stop-color="#111624"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c5cff"/>
+    </marker>
+  </defs>
+
+  <rect width="1160" height="440" rx="16" fill="url(#bgA)" stroke="#252c40" stroke-width="2"/>
+  <text x="36" y="42" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="800" font-size="20" fill="#eef2ff">FxckMcp Architecture &amp; Security Boundary</text>
+  <text x="36" y="64" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="13" fill="#8b95b3">How Web AI clients securely talk to your PC without installing Claude Code, Codex, or heavy IDE agents</text>
+
+  <!-- Column 1: Web AI Clients -->
+  <rect x="36" y="92" width="230" height="296" rx="12" fill="#121726" stroke="#2a3450"/>
+  <text x="56" y="120" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#c4b5fd">1. Web AI Clients</text>
+
+  <rect x="56" y="138" width="190" height="64" rx="10" fill="#0b0f19" stroke="#7c5cff" stroke-width="1.5"/>
+  <text x="72" y="164" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">Claude Web</text>
+  <text x="72" y="185" font-family="ui-monospace,monospace" font-size="11" fill="#94a3b8">Custom MCP Connector</text>
+
+  <rect x="56" y="218" width="190" height="64" rx="10" fill="#0b0f19" stroke="#10b981" stroke-width="1.5"/>
+  <text x="72" y="244" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">ChatGPT Web</text>
+  <text x="72" y="265" font-family="ui-monospace,monospace" font-size="11" fill="#94a3b8">MCP + OAuth 2.1 PKCE</text>
+
+  <rect x="56" y="298" width="190" height="64" rx="10" fill="#0b0f19" stroke="#22d3ee" stroke-width="1.5"/>
+  <text x="72" y="324" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">Gemini Web</text>
+  <text x="72" y="345" font-family="ui-monospace,monospace" font-size="11" fill="#94a3b8">55s Timeout + Gzip</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="266" y1="240" x2="328" y2="240" stroke="#22d3ee" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="297" y="226" text-anchor="middle" font-family="ui-monospace,monospace" font-size="10.5" fill="#22d3ee">HTTPS</text>
+
+  <!-- Column 2: Encrypted Tunnel -->
+  <rect x="334" y="92" width="220" height="296" rx="12" fill="#121726" stroke="#2a3450"/>
+  <text x="354" y="120" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#67e8f9">2. Encrypted Tunnel</text>
+
+  <rect x="354" y="140" width="180" height="104" rx="10" fill="#0b1520" stroke="#10b981" stroke-width="1.5"/>
+  <text x="368" y="166" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="13.5" fill="#6ee7b7">Tailscale Funnel</text>
+  <text x="368" y="186" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">Permanent URL forever</text>
+  <text x="368" y="204" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">No bot-blocking</text>
+  <text x="368" y="224" font-family="ui-monospace,monospace" font-size="10.5" fill="#34d399">RECOMMENDED (24x7)</text>
+
+  <rect x="354" y="262" width="180" height="104" rx="10" fill="#0b0f19" stroke="#f59e0b" stroke-width="1.5"/>
+  <text x="368" y="288" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="13.5" fill="#fcd34d">Cloudflare Quick</text>
+  <text x="368" y="308" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">Zero-account trial</text>
+  <text x="368" y="326" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">New URL on restart</text>
+  <text x="368" y="346" font-family="ui-monospace,monospace" font-size="10.5" fill="#fbbf24">INSTANT TRY-OUT</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="554" y1="240" x2="616" y2="240" stroke="#22d3ee" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="585" y="226" text-anchor="middle" font-family="ui-monospace,monospace" font-size="10" fill="#94a3b8">127.0.0.1</text>
+
+  <!-- Column 3: FxckMcp Local Engine -->
+  <rect x="622" y="92" width="246" height="296" rx="12" fill="#121726" stroke="#7c5cff" stroke-width="2"/>
+  <text x="642" y="120" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">3. FxckMcp Server (Local)</text>
+
+  <rect x="642" y="138" width="206" height="54" rx="8" fill="#0b0f19" stroke="#334155"/>
+  <text x="656" y="160" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="12.5" fill="#22d3ee">Auth &amp; Transport</text>
+  <text x="656" y="179" font-family="ui-monospace,monospace" font-size="10.5" fill="#94a3b8">Bearer + OAuth + Gzip + SSE</text>
+
+  <rect x="642" y="204" width="206" height="54" rx="8" fill="#0b0f19" stroke="#334155"/>
+  <text x="656" y="226" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="12.5" fill="#10b981">Security Guardrails</text>
+  <text x="656" y="245" font-family="ui-monospace,monospace" font-size="10.5" fill="#94a3b8">Folder Jail + Shell OFF + SSRF</text>
+
+  <rect x="642" y="270" width="206" height="98" rx="8" fill="#0b0f19" stroke="#7c5cff"/>
+  <text x="656" y="292" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="12.5" fill="#c4b5fd">Loopback Dashboard</text>
+  <text x="656" y="312" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">Never exposed to tunnel</text>
+  <text x="656" y="330" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="11.5" fill="#cbd5e1">Presets, Live Log, Jobs</text>
+  <text x="656" y="352" font-family="ui-monospace,monospace" font-size="10.5" fill="#a78bfa">http://127.0.0.1:9494</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="868" y1="240" x2="922" y2="240" stroke="#7c5cff" stroke-width="2.5" marker-end="url(#arrowPurple)"/>
+
+  <!-- Column 4: Your PC -->
+  <rect x="928" y="92" width="196" height="296" rx="12" fill="#121726" stroke="#2a3450"/>
+  <text x="946" y="120" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">4. Your PC Tools</text>
+
+  <g font-family="ui-monospace,monospace" font-size="11.5" fill="#cbd5e1">
+    <rect x="946" y="138" width="160" height="32" rx="6" fill="#0b0f19" stroke="#252c40"/>
+    <text x="958" y="159">Files (read/edit)</text>
+
+    <rect x="946" y="180" width="160" height="32" rx="6" fill="#0b0f19" stroke="#252c40"/>
+    <text x="958" y="201">Search &amp; Tree</text>
+
+    <rect x="946" y="222" width="160" height="32" rx="6" fill="#0b0f19" stroke="#252c40"/>
+    <text x="958" y="243">Git Status/Diff</text>
+
+    <rect x="946" y="264" width="160" height="32" rx="6" fill="#0b0f19" stroke="#252c40"/>
+    <text x="958" y="285">Shell (Opt-In)</text>
+
+    <rect x="946" y="306" width="160" height="32" rx="6" fill="#0b0f19" stroke="#252c40"/>
+    <text x="958" y="327">Background Jobs</text>
+
+    <rect x="946" y="348" width="160" height="28" rx="6" fill="#0b1a14" stroke="#10b981"/>
+    <text x="958" y="366" fill="#6ee7b7">24x7 Watchdog</text>
+  </g>
+</svg>

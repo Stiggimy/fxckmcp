@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 360" width="1160" height="360">
+  <defs>
+    <linearGradient id="bgB" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090b10"/>
+      <stop offset="100%" stop-color="#111624"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="barPurple" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7c5cff"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="barGreen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1160" height="360" rx="16" fill="url(#bgB)" stroke="#252c40" stroke-width="2"/>
+  <text x="36" y="42" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="800" font-size="20" fill="#eef2ff">FxckMcp Stress-Test &amp; Compression Benchmarks</text>
+  <text x="36" y="64" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="13" fill="#8b95b3">Measured via node test/stress_test.js — 120 parallel MCP calls (20 workers) + 12 concurrent SSE streams (Node.js v24.19.0)</text>
+
+  <!-- Left panel: KPI Cards -->
+  <g>
+    <rect x="36" y="90" width="240" height="106" rx="12" fill="#121726" stroke="#2a3450"/>
+    <text x="56" y="118" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" font-weight="600" fill="#8b95b3">THROUGHPUT</text>
+    <text x="56" y="158" font-family="ui-monospace,monospace" font-size="34" font-weight="800" fill="#22d3ee">1,765 req/s</text>
+    <text x="56" y="182" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" fill="#94a3b8">20 concurrent workers</text>
+
+    <rect x="296" y="90" width="240" height="106" rx="12" fill="#121726" stroke="#2a3450"/>
+    <text x="316" y="118" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" font-weight="600" fill="#8b95b3">RELIABILITY</text>
+    <text x="316" y="158" font-family="ui-monospace,monospace" font-size="34" font-weight="800" fill="#10b981">100% Pass</text>
+    <text x="316" y="182" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" fill="#94a3b8">17/17 tests, 0 errors</text>
+
+    <rect x="36" y="214" width="240" height="106" rx="12" fill="#121726" stroke="#2a3450"/>
+    <text x="56" y="242" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" font-weight="600" fill="#8b95b3">GZIP COMPRESSION</text>
+    <text x="56" y="282" font-family="ui-monospace,monospace" font-size="34" font-weight="800" fill="#a78bfa">91% Saved</text>
+    <text x="56" y="306" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" fill="#94a3b8">38.3 KB raw -&gt; 3.35 KB wire</text>
+
+    <rect x="296" y="214" width="240" height="106" rx="12" fill="#121726" stroke="#2a3450"/>
+    <text x="316" y="242" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" font-weight="600" fill="#8b95b3">CONCURRENT SSE</text>
+    <text x="316" y="282" font-family="ui-monospace,monospace" font-size="34" font-weight="800" fill="#fbbf24">12 Streams</text>
+    <text x="316" y="306" font-family="Inter,Segoe UI,system-ui,sans-serif" font-size="12" fill="#94a3b8">Zero drops, keep-alive active</text>
+  </g>
+
+  <!-- Right panel: Latency & Payload Bar Charts -->
+  <rect x="564" y="90" width="560" height="230" rx="12" fill="#121726" stroke="#2a3450"/>
+  <text x="588" y="120" font-family="Inter,Segoe UI,system-ui,sans-serif" font-weight="700" font-size="14" fill="#eef2ff">Latency Distribution &amp; Payload Size Reduction</text>
+
+  <!-- Latency bars (scale: 0..25ms -> 0..340px) -->
+  <g font-family="ui-monospace,monospace" font-size="12" fill="#cbd5e1">
+    <text x="588" y="156">p50 Latency</text>
+    <rect x="708" y="142" width="150" height="20" rx="5" fill="url(#barGreen)"/>
+    <text x="868" y="156" fill="#6ee7b7" font-weight="700">11 ms</text>
+
+    <text x="588" y="190">p95 Latency</text>
+    <rect x="708" y="176" width="218" height="20" rx="5" fill="url(#barCyan)"/>
+    <text x="936" y="190" fill="#67e8f9" font-weight="700">16 ms</text>
+
+    <text x="588" y="224">p99 Latency</text>
+    <rect x="708" y="210" width="218" height="20" rx="5" fill="url(#barPurple)"/>
+    <text x="936" y="224" fill="#c4b5fd" font-weight="700">16 ms</text>
+
+    <!-- Gzip comparison -->
+    <line x1="588" y1="244" x2="1100" y2="244" stroke="#252c40"/>
+
+    <text x="588" y="272">Raw JSON</text>
+    <rect x="708" y="258" width="320" height="18" rx="5" fill="#334155"/>
+    <text x="1038" y="272" fill="#94a3b8">38.3 KB</text>
+
+    <text x="588" y="302">Gzip Wire</text>
+    <rect x="708" y="288" width="28" height="18" rx="5" fill="url(#barGreen)"/>
+    <text x="746" y="302" fill="#6ee7b7" font-weight="700">3.35 KB (-91%)</text>
+  </g>
+</svg>

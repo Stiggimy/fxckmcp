@@ -1,0 +1,9 @@
+node_modules/
+logs/
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db
+test/.tmp-*/
+test/benchmark-results.json

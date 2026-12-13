@@ -1,0 +1,497 @@
+#!/usr/bin/env node
+'use strict';
+
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { spawn, spawnSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const PORT = 19494 + Math.floor(Math.random() * 500);
+const TOKEN = crypto.randomBytes(24).toString('hex');
+const TMP_BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'fxckmcp-test-'));
+const PROJECT_DIR = path.join(TMP_BASE, 'project');
+const OUTSIDE_FILE = path.join(TMP_BASE, 'outside-secret.txt');
+const HOME_DIR = path.join(TMP_BASE, 'home');
+const LOG_DIR = path.join(TMP_BASE, 'logs');
+
+fs.mkdirSync(PROJECT_DIR, { recursive: true });
+fs.mkdirSync(HOME_DIR, { recursive: true });
+fs.mkdirSync(LOG_DIR, { recursive: true });
+fs.writeFileSync(OUTSIDE_FILE, 'TOP_SECRET_OUTSIDE_JAIL\n', 'utf8');
+
+// Seed a realistic file for slicing, search, and gzip tests
+const bigLines = [];
+for (let i = 1; i <= 400; i++) {
+  bigLines.push(`line_${i}: FxckMcp benchmark payload content for gzip and line slicing verification #${i}`);
+}
+fs.writeFileSync(path.join(PROJECT_DIR, 'sample.txt'), bigLines.join('\n') + '\n', 'utf8');
+
+// Initialize git in temp project so git_status / git_diff are verified end-to-end
+spawnSync('git', ['init'], { cwd: PROJECT_DIR, stdio: 'ignore' });
+spawnSync('git', ['config', 'user.email', 'test@example.com'], { cwd: PROJECT_DIR, stdio: 'ignore' });
+spawnSync('git', ['config', 'user.name', 'Test'], { cwd: PROJECT_DIR, stdio: 'ignore' });
+spawnSync('git', ['add', 'sample.txt'], { cwd: PROJECT_DIR, stdio: 'ignore' });
+spawnSync('git', ['commit', '-m', 'init'], { cwd: PROJECT_DIR, stdio: 'ignore' });
+
+function req(method, urlPath, { headers = {}, body = null, rawResponse = false } = {}) {
+  return new Promise((resolve, reject) => {
+    const opts = {
+      hostname: '127.0.0.1',
+      port: PORT,
+      path: urlPath,
+      method,
+      headers: { ...headers }
+    };
+    let payload = null;
+    if (body !== null) {
+      payload = typeof body === 'string' ? Buffer.from(body, 'utf8') : Buffer.from(JSON.stringify(body), 'utf8');
+      if (!opts.headers['Content-Type']) opts.headers['Content-Type'] = 'application/json';
+      opts.headers['Content-Length'] = payload.length;
+    }
+    const r = http.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const rawBuf = Buffer.concat(chunks);
+        let textBuf = rawBuf;
+        if (res.headers['content-encoding'] === 'gzip') {
+          try { textBuf = zlib.gunzipSync(rawBuf); } catch {}
+        }
+        const text = textBuf.toString('utf8');
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        resolve({ status: res.statusCode, headers: res.headers, text, json, wireBytes: rawBuf.length, rawBytes: textBuf.length });
+      });
+    });
+    r.on('error', reject);
+    if (payload) r.write(payload);
+    r.end();
+  });
+}
+
+function mcpPost(msg, extraHeaders = {}, urlPath = '/mcp') {
+  return req('POST', urlPath, {
+    headers: { Authorization: `Bearer ${TOKEN}`, ...extraHeaders },
+    body: msg
+  });
+}
+
+function openSse(urlPath, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const r = http.request({
+      hostname: '127.0.0.1',
+      port: PORT,
+      path: urlPath,
+      method: 'GET',
+      headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'text/event-stream', ...headers }
+    }, (res) => {
+      let buf = '';
+      const events = [];
+      let onEvent = null;
+      res.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let idx;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          if (!frame.trim() || frame.startsWith(':')) continue;
+          const ev = {};
+          for (const line of frame.split('\n')) {
+            if (line.startsWith('event:')) ev.event = line.slice(6).trim();
+            if (line.startsWith('data:')) ev.data = line.slice(5).trim();
+          }
+          events.push(ev);
+          if (onEvent) onEvent(ev);
+        }
+      });
+      resolve({
+        status: res.statusCode,
+        events,
+        waitForEvent: (name, timeoutMs = 4000) => new Promise((resEv, rejEv) => {
+          const existing = events.find((e) => e.event === name);
+          if (existing) return resEv(existing);
+          const t = setTimeout(() => rejEv(new Error(`Timeout waiting for SSE event: ${name}`)), timeoutMs);
+          onEvent = (ev) => {
+            if (ev.event === name) { clearTimeout(t); onEvent = null; resEv(ev); }
+          };
+        }),
+        close: () => { try { r.destroy(); } catch {} }
+      });
+    });
+    r.on('error', reject);
+    r.end();
+  });
+}
+
+function percentile(arr, p) {
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
+}
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    passed++;
+    console.log(`  [PASS] ${name} (${Date.now() - t0}ms)`);
+  } catch (err) {
+    failed++;
+    console.error(`  [FAIL] ${name}: ${err.message}`);
+  }
+}
+
+async function waitForServer(timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await req('GET', '/health');
+      if (r.status === 200 && r.json && r.json.ok) return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('Server failed to start within timeout');
+}
+
+async function main() {
+  console.log(`\nFxckMcp Test & Stress Suite (port ${PORT})\n` + '='.repeat(52));
+
+  // CLI checks
+  await test('CLI --help and --version exit 0', async () => {
+    const h = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), '--help'], { encoding: 'utf8' });
+    assert.strictEqual(h.status, 0);
+    assert(h.stdout.includes('FxckMcp'));
+    const v = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), '--version'], { encoding: 'utf8' });
+    assert.strictEqual(v.status, 0);
+    assert(v.stdout.includes('fxckmcp v'));
+  });
+
+  await test('CLI doctor runs diagnostics cleanly', async () => {
+    const d = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'doctor', '--port', String(PORT)], {
+      encoding: 'utf8',
+      env: { ...process.env, FXCKMCP_HOME: HOME_DIR }
+    });
+    assert.strictEqual(d.status, 0);
+    assert(d.stdout.includes('[PASS] Node.js'));
+  });
+
+  // Start server in isolated test mode (no tunnel, shell off by default)
+  const serverProc = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    env: {
+      ...process.env,
+      FXCKMCP_PORT: String(PORT),
+      FXCKMCP_TOKEN: TOKEN,
+      FXCKMCP_PROJECT: PROJECT_DIR,
+      FXCKMCP_TUNNEL: 'none',
+      FXCKMCP_HOME: HOME_DIR,
+      FXCKMCP_LOG_DIR: LOG_DIR
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  let adminSecret = '';
+  const bench = {
+    timestamp: new Date().toISOString(),
+    nodeVersion: process.versions.node,
+    platform: `${process.platform}-${process.arch}`,
+    concurrency: 20,
+    totalRequests: 120,
+    sseStreams: 12,
+    errors: 0,
+    p50Ms: 0,
+    p95Ms: 0,
+    p99Ms: 0,
+    throughputRps: 0,
+    gzipRawBytes: 0,
+    gzipWireBytes: 0,
+    gzipSavingsPct: 0
+  };
+
+  try {
+    await waitForServer();
+
+    await test('GET /health returns ok on loopback and 404 through tunnel header', async () => {
+      const r1 = await req('GET', '/health');
+      assert.strictEqual(r1.status, 200);
+      assert.strictEqual(r1.json.ok, true);
+      assert.strictEqual(r1.json.service, 'FxckMcp');
+      const r2 = await req('GET', '/health', { headers: { 'X-Forwarded-For': '1.2.3.4' } });
+      assert.strictEqual(r2.status, 404);
+    });
+
+    await test('Dashboard HTML serves loopback-only and extracts admin secret', async () => {
+      const r = await req('GET', '/');
+      assert.strictEqual(r.status, 200);
+      assert(r.text.includes('FxckMcp'));
+      assert(r.text.includes('Claude Web'));
+      assert(r.text.includes('ChatGPT'));
+      assert(r.text.includes('Gemini Web'));
+      const m = r.text.match(/const ADMIN = '([0-9a-f]{64})'/);
+      assert(m, 'Admin secret missing from dashboard HTML');
+      adminSecret = m[1];
+
+      const tunDash = await req('GET', '/', { headers: { 'X-Forwarded-For': '8.8.8.8' } });
+      assert.strictEqual(tunDash.status, 404);
+    });
+
+    await test('Auth rejection (401) on /mcp, /sse, /call, /api/dashboard', async () => {
+      assert.strictEqual((await req('POST', '/mcp', { body: { jsonrpc: '2.0', id: 1, method: 'ping' } })).status, 401);
+      assert.strictEqual((await req('GET', '/sse')).status, 401);
+      assert.strictEqual((await req('POST', '/call', { body: { name: 'list_directory' } })).status, 401);
+      assert.strictEqual((await req('GET', '/api/dashboard')).status, 401);
+    });
+
+    await test('Browser hardening blocks PNA, invalid Host, and cross-site loopback POST', async () => {
+      assert.strictEqual((await req('OPTIONS', '/mcp', { headers: { 'Access-Control-Request-Private-Network': 'true' } })).status, 403);
+      assert.strictEqual((await req('GET', '/health', { headers: { Host: 'evil.example.com' } })).status, 403);
+      assert.strictEqual((await req('POST', '/mcp', { headers: { 'Sec-Fetch-Site': 'cross-site', Authorization: `Bearer ${TOKEN}` }, body: {} })).status, 403);
+    });
+
+    await test('MCP Streamable HTTP: initialize, ping, tools/list, GET status, token-in-path', async () => {
+      const init = await mcpPost({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } });
+      assert.strictEqual(init.status, 200);
+      assert.strictEqual(init.json.result.serverInfo.name, 'FxckMcp');
+      const sid = init.headers['mcp-session-id'];
+      assert(sid && sid.length >= 16);
+
+      const ping = await mcpPost({ jsonrpc: '2.0', id: 2, method: 'ping' }, { 'Mcp-Session-Id': sid });
+      assert.strictEqual(ping.status, 200);
+
+      const list = await mcpPost({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
+      const names = list.json.result.tools.map((t) => t.name);
+      assert(names.includes('read_file') && names.includes('execute_command') && names.includes('git_status'));
+      assert(!names.includes('set_project'), 'set_project must be hidden while jailed');
+
+      // Token-in-path /mcp/<token>
+      const pathTok = await req('POST', `/mcp/${TOKEN}`, { body: { jsonrpc: '2.0', id: 4, method: 'ping' } });
+      assert.strictEqual(pathTok.status, 200);
+
+      const getProbe = await req('GET', '/mcp', { headers: { Authorization: `Bearer ${TOKEN}` } });
+      assert.strictEqual(getProbe.status, 200);
+      assert.strictEqual(getProbe.json.service, 'FxckMcp');
+
+      const del = await req('DELETE', '/mcp', { headers: { Authorization: `Bearer ${TOKEN}`, 'Mcp-Session-Id': sid } });
+      assert.strictEqual(del.status, 200);
+    });
+
+    await test('Folder jail blocks path traversal, absolute escape, and null bytes', async () => {
+      for (const badPath of ['../outside-secret.txt', OUTSIDE_FILE, 'sample.txt\0.jpg']) {
+        const r = await mcpPost({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'read_file', arguments: { path: badPath } } });
+        assert.strictEqual(r.json.result.isError, true, `Expected jail error for ${badPath}`);
+      }
+    });
+
+    await test('File tools: write_file, read_file slicing, edit_file, search_files, list_directory, get_file_info', async () => {
+      const w = await mcpPost({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'write_file', arguments: { path: 'hello.txt', content: 'alpha\nbeta\ngamma\n' } } });
+      assert.strictEqual(w.json.result.isError, false);
+
+      const rd = await mcpPost({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'sample.txt', start_line: 10, end_line: 15 } } });
+      assert.strictEqual(rd.json.result.isError, false);
+      assert(rd.json.result.content[0].text.includes('lines 10-15 of'));
+      assert(rd.json.result.content[0].text.includes('line_10:'));
+      assert(!rd.json.result.content[0].text.includes('line_16:'));
+
+      const ed = await mcpPost({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'edit_file', arguments: { path: 'hello.txt', old_text: 'beta', new_text: 'BETA_UPDATED' } } });
+      assert.strictEqual(ed.json.result.isError, false);
+
+      const srch = await mcpPost({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'search_files', arguments: { query: 'BETA_UPDATED' } } });
+      assert(srch.json.result.content[0].text.includes('hello.txt:2:'));
+
+      const ls = await mcpPost({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'list_directory', arguments: {} } });
+      assert(ls.json.result.content[0].text.includes('sample.txt'));
+
+      const info = await mcpPost({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'get_file_info', arguments: { path: 'hello.txt' } } });
+      assert.strictEqual(JSON.parse(info.json.result.content[0].text).type, 'file');
+    });
+
+    await test('Git tools: git_status and git_diff', async () => {
+      const st = await mcpPost({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'git_status', arguments: {} } });
+      assert.strictEqual(st.json.result.isError, false);
+      assert(st.json.result.content[0].text.includes('hello.txt'));
+
+      await mcpPost({ jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'edit_file', arguments: { path: 'sample.txt', old_text: 'line_1:', new_text: 'line_1_mod:' } } });
+      const df = await mcpPost({ jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'git_diff', arguments: { path: 'sample.txt' } } });
+      assert(df.json.result.content[0].text.includes('line_1_mod:'));
+    });
+
+    await test('SSRF protection blocks http:// and private/loopback addresses', async () => {
+      for (const u of ['http://example.com', 'https://127.0.0.1/', 'https://localhost/', 'https://169.254.169.254/latest/meta-data/']) {
+        const r = await mcpPost({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'fetch_url', arguments: { url: u } } });
+        assert.strictEqual(r.json.result.isError, true, `Expected SSRF block for ${u}`);
+      }
+    });
+
+    await test('Shell is OFF by default; Read-Only preset blocks writes', async () => {
+      const sh = await mcpPost({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'execute_command', arguments: { command: 'echo hi' } } });
+      assert.strictEqual(sh.json.result.isError, true);
+      assert(sh.json.result.content[0].text.includes('Shell is off'));
+
+      const preRO = await req('POST', '/api/preset', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { preset: 'readonly' } });
+      assert.strictEqual(preRO.status, 200);
+      const wRO = await mcpPost({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'write_file', arguments: { path: 'blocked.txt', content: 'no' } } });
+      assert.strictEqual(wRO.json.result.isError, true);
+      assert(wRO.json.result.content[0].text.includes('read-only'));
+    });
+
+    await test('Coding preset enables shell: execute_command + start_job/job_status/stop_job', async () => {
+      const preCod = await req('POST', '/api/preset', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { preset: 'coding' } });
+      assert.strictEqual(preCod.status, 200);
+
+      const ex = await mcpPost({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'execute_command', arguments: { command: 'node -e "console.log(40+2)"' } } });
+      assert.strictEqual(ex.json.result.isError, false);
+      assert(ex.json.result.content[0].text.includes('42'));
+
+      const sj = await mcpPost({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'start_job', arguments: { command: 'node -e "setInterval(() => console.log(\'tick\'), 200)"' } } });
+      assert.strictEqual(sj.json.result.isError, false);
+      const jobId = sj.json.result.content[0].text.match(/Started (job-\d+)/)[1];
+
+      await new Promise((r) => setTimeout(r, 350));
+      const js = await mcpPost({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'job_status', arguments: { id: jobId } } });
+      assert(js.json.result.content[0].text.includes('running'));
+
+      const stop = await mcpPost({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'stop_job', arguments: { id: jobId } } });
+      assert(stop.json.result.content[0].text.includes(`Stopped ${jobId}`));
+    });
+
+    await test('Gzip compression reduces large payload size and records telemetry', async () => {
+      const r = await mcpPost(
+        { jsonrpc: '2.0', id: 27, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'sample.txt' } } },
+        { 'Accept-Encoding': 'gzip' }
+      );
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.headers['content-encoding'], 'gzip');
+      assert(r.wireBytes < r.rawBytes * 0.4, `Expected >60% gzip reduction, got ${r.wireBytes} / ${r.rawBytes}`);
+      bench.gzipRawBytes = r.rawBytes;
+      bench.gzipWireBytes = r.wireBytes;
+      bench.gzipSavingsPct = Math.round(((r.rawBytes - r.wireBytes) / r.rawBytes) * 100);
+    });
+
+    await test('Legacy SSE transport (/sse + /messages) delivers JSON-RPC responses', async () => {
+      const sse = await openSse('/sse');
+      assert.strictEqual(sse.status, 200);
+      const ep = await sse.waitForEvent('endpoint');
+      assert(ep.data.startsWith('/messages?'));
+
+      const postRes = await req('POST', ep.data, { body: { jsonrpc: '2.0', id: 99, method: 'ping' } });
+      assert.strictEqual(postRes.status, 202);
+
+      const msgEv = await sse.waitForEvent('message');
+      const parsed = JSON.parse(msgEv.data);
+      assert.strictEqual(parsed.id, 99);
+      sse.close();
+    });
+
+    await test('OAuth 2.1 + PKCE dynamic registration, authorization, token & refresh flow', async () => {
+      const meta = await req('GET', '/.well-known/oauth-authorization-server');
+      assert.strictEqual(meta.status, 200);
+      assert(meta.json.registration_endpoint.endsWith('/oauth/register'));
+
+      const reg = await req('POST', '/oauth/register', {
+        body: { redirect_uris: ['https://claude.ai/api/mcp/auth_callback'], token_endpoint_auth_method: 'none' }
+      });
+      assert.strictEqual(reg.status, 201);
+      const clientId = reg.json.client_id;
+
+      const verifier = crypto.randomBytes(32).toString('base64url');
+      const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+      const authUrl = `/oauth/authorize?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz`;
+      const authRes = await req('GET', authUrl);
+      assert.strictEqual(authRes.status, 302);
+      const code = new URL(authRes.headers.location).searchParams.get('code');
+      assert(code);
+
+      const tokForm = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        client_id: clientId,
+        redirect_uri: 'https://claude.ai/api/mcp/auth_callback',
+        code_verifier: verifier
+      }).toString();
+      const tokRes = await req('POST', '/oauth/token', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: tokForm
+      });
+      assert.strictEqual(tokRes.status, 200);
+      assert(tokRes.json.access_token.startsWith('fxmcp_at_'));
+
+      // Call /mcp with the newly minted OAuth access token
+      const oauthCall = await req('POST', '/mcp', {
+        headers: { Authorization: `Bearer ${tokRes.json.access_token}` },
+        body: { jsonrpc: '2.0', id: 77, method: 'ping' }
+      });
+      assert.strictEqual(oauthCall.status, 200);
+    });
+
+    await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
+      const sseClients = [];
+      for (let i = 0; i < bench.sseStreams; i++) {
+        const s = await openSse('/mcp');
+        assert.strictEqual(s.status, 200);
+        await s.waitForEvent('endpoint');
+        sseClients.push(s);
+      }
+
+      const latencies = [];
+      let errs = 0;
+      const tStart = Date.now();
+
+      const tasks = Array.from({ length: bench.totalRequests }, (_, idx) => async () => {
+        const t0 = Date.now();
+        const mod = idx % 4;
+        const rpc = mod === 0
+          ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/list' }
+          : mod === 1
+          ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'sample.txt', start_line: 1, end_line: 60 } } }
+          : mod === 2
+          ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'search_files', arguments: { query: 'line_250' } } }
+          : { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'list_directory', arguments: {} } };
+        const res = await mcpPost(rpc, { 'Accept-Encoding': 'gzip' });
+        latencies.push(Date.now() - t0);
+        if (res.status !== 200 || !res.json || (res.json.result && res.json.result.isError)) errs++;
+      });
+
+      // Run with worker pool of bench.concurrency
+      let cursor = 0;
+      await Promise.all(Array.from({ length: bench.concurrency }, async () => {
+        while (cursor < tasks.length) {
+          const i = cursor++;
+          await tasks[i]();
+        }
+      }));
+
+      const elapsedSec = Math.max(0.001, (Date.now() - tStart) / 1000);
+      for (const s of sseClients) s.close();
+
+      bench.errors = errs;
+      bench.p50Ms = percentile(latencies, 50);
+      bench.p95Ms = percentile(latencies, 95);
+      bench.p99Ms = percentile(latencies, 99);
+      bench.throughputRps = Math.round(bench.totalRequests / elapsedSec);
+
+      console.log(`         -> Throughput: ${bench.throughputRps} req/s | p50: ${bench.p50Ms}ms | p95: ${bench.p95Ms}ms | p99: ${bench.p99Ms}ms | gzip: ${bench.gzipSavingsPct}% | errors: ${errs}`);
+      assert.strictEqual(errs, 0, `Expected 0 errors under stress, got ${errs}`);
+    });
+
+    // Save benchmark results for docs
+    fs.writeFileSync(path.join(ROOT, 'test', 'benchmark-results.json'), JSON.stringify(bench, null, 2) + '\n', 'utf8');
+  } finally {
+    try { serverProc.kill(); } catch {}
+    await new Promise((r) => setTimeout(r, 300));
+    try { fs.rmSync(TMP_BASE, { recursive: true, force: true }); } catch {}
+  }
+
+  console.log('='.repeat(52));
+  console.log(`Summary: ${passed} passed, ${failed} failed\n`);
+  process.exit(failed > 0 ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error('Fatal test runner error:', err);
+  process.exit(1);
+});

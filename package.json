@@ -1,0 +1,43 @@
+{
+  "name": "fxckmcp",
+  "version": "1.0.0",
+  "description": "Give Claude Web, ChatGPT, and Gemini Web safe, zero-friction access to your PC over MCP — no CLI agent or IDE required. Zero dependencies.",
+  "main": "fxckmcp.js",
+  "bin": {
+    "fxckmcp": "fxckmcp.js"
+  },
+  "scripts": {
+    "start": "node fxckmcp.js",
+    "doctor": "node fxckmcp.js doctor",
+    "test": "node test/stress_test.js"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "chatgpt",
+    "gemini",
+    "ai-tools",
+    "local-mcp",
+    "web-ai",
+    "cloudflare-tunnel",
+    "tailscale-funnel",
+    "zero-dependencies",
+    "nodejs",
+    "developer-tools",
+    "ai-agent"
+  ],
+  "author": "zackruce",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zackruce/fxckmcp.git"
+  },
+  "homepage": "https://github.com/zackruce/fxckmcp",
+  "bugs": {
+    "url": "https://github.com/zackruce/fxckmcp/issues"
+  }
+}
