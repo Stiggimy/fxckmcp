@@ -11,10 +11,10 @@
 - Automated Test & Stress Suite: https://github.com/zackruce/fxckmcp/blob/main/test/stress_test.js
 
 ## What FxckMcp Solves
-Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for Claude Code, Codex, or heavy IDE agents just to let their AI read files, edit code, check git diffs, or run tests on their own PC. FxckMcp is a single zero-dependency Node.js server that exposes 18 local PC tools over Model Context Protocol (Streamable HTTP `/mcp`, legacy `/sse` + `/messages`, and OAuth 2.1 + PKCE) with a dark-mode local dashboard, security presets, and 24x7 headless boot startup.
+Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for Claude Code, Codex, or heavy IDE agents just to let their AI read files, edit code, check git diffs, or run tests on their own PC. FxckMcp is a single zero-dependency Node.js server that exposes 24 local PC tools over Model Context Protocol (Streamable HTTP `/mcp`, legacy `/sse` + `/messages`, and OAuth 2.1 + PKCE) with a dark-mode local dashboard, security presets, and 24x7 headless boot startup.
 
 ## Core Features
-- 18 built-in tools: `read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `list_directory`, `search_files`, `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `fetch_url`, `get_current_project`, `set_project`.
+- 24 built-in tools: `read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `delete_file`, `move_file`, `list_directory`, `directory_tree`, `find_files`, `search_files`, `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `git_log`, `git_blame`, `fetch_url`, `get_current_project`, `set_project`.
 - Tunnel support: Tailscale Funnel (recommended permanent URL forever, zero bot-blocking) and Cloudflare Quick Tunnel (zero-account instant trial, temporary URL).
 - Security guardrails: Folder jail (symlink + null-byte hardened), Shell OFF by default, Read-Only mode, SSRF protection, loopback-only dashboard control plane, browser PNA/DNS-rebinding protection.
 - Performance: Gzip compression (91% reduction on large payloads), TCP_NODELAY, 55s shell timeout (prevents Gemini Web 60s DEADLINE_EXCEEDED), 50 MB body limit, 1,765 req/s stress-tested throughput with 0 errors.

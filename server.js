@@ -436,7 +436,7 @@ function startJob(command) {
 }
 
 // ---------------------------------------------------------------------------
-// Tools (18 built-in tools)
+// Tools (24 built-in tools)
 // ---------------------------------------------------------------------------
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '__pycache__', '.venv', 'venv']);
 
@@ -451,6 +451,80 @@ function walkFiles(dir, out = [], depth = 0) {
     else if (e.isFile()) out.push(full);
   }
   return out;
+}
+
+function globToRegExp(pattern) {
+  const raw = String(pattern || '').trim().replace(/\\/g, '/');
+  if (!raw) return /.*/i;
+  const hasSlash = raw.includes('/');
+  let re = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '*') {
+      if (raw[i + 1] === '*') {
+        re += '.*';
+        i++;
+        if (raw[i + 1] === '/') i++;
+      } else {
+        re += '[^/]*';
+      }
+    } else if (ch === '?') {
+      re += '[^/]';
+    } else if ('.+^${}()|[]\\'.includes(ch)) {
+      re += '\\' + ch;
+    } else {
+      re += ch;
+    }
+  }
+  return new RegExp(hasSlash ? `^${re}$` : `(?:^|/)${re}$`, 'i');
+}
+
+function buildTree(dir, maxDepth, maxEntries) {
+  const lines = [];
+  let count = 0;
+  let truncated = false;
+  function walk(cur, prefix, depth) {
+    if (depth > maxDepth || truncated) return;
+    let entries;
+    try { entries = fs.readdirSync(cur, { withFileTypes: true }); } catch { return; }
+    entries = entries
+      .filter((e) => !(e.isDirectory() && SKIP_DIRS.has(e.name)))
+      .sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : a.isDirectory() ? -1 : 1));
+    for (let i = 0; i < entries.length; i++) {
+      if (count >= maxEntries) { truncated = true; return; }
+      const e = entries[i];
+      const isLast = i === entries.length - 1;
+      const connector = isLast ? '└── ' : '├── ';
+      const full = path.join(cur, e.name);
+      count++;
+      if (e.isDirectory()) {
+        lines.push(`${prefix}${connector}${e.name}/`);
+        if (depth < maxDepth) {
+          walk(full, prefix + (isLast ? '    ' : '│   '), depth + 1);
+        }
+      } else {
+        let sizeStr = '';
+        try {
+          const sz = fs.statSync(full).size;
+          sizeStr = sz >= 1024 ? ` (${(sz / 1024).toFixed(1)} KB)` : ` (${sz} B)`;
+        } catch {}
+        lines.push(`${prefix}${connector}${e.name}${sizeStr}`);
+      }
+    }
+  }
+  walk(dir, '', 1);
+  if (truncated) lines.push(`... (truncated at ${maxEntries} entries)`);
+  return lines.join('\n') || '(empty)';
+}
+
+function resolveGitRelPath(p) {
+  if (String(p).includes('\0')) throw new Error('Invalid path');
+  const abs = resolveInProject(p);
+  const rel = path.relative(realpathOrAncestor(projectRoot), abs).split(path.sep).join('/');
+  if (rel.startsWith('..') || path.isAbsolute(rel) || rel.startsWith(':')) {
+    throw new Error(`Path escapes project folder: ${p}`);
+  }
+  return rel || '.';
 }
 
 const MAX_READ_BYTES = 25 * 1024 * 1024;
@@ -719,6 +793,56 @@ const TOOLS = [
     }
   },
   {
+    name: 'delete_file',
+    description: 'Delete a file (or empty directory; pass recursive: true for non-empty directories) inside the project folder. Blocked in Read-Only mode and protected by the git internal write guard.',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['path'] },
+    write: true,
+    run: ({ path: p, recursive }) => {
+      const abs = resolveInProject(p);
+      assertNotGitInternal(abs);
+      if (path.resolve(abs) === path.resolve(projectRoot) || realpathOrAncestor(abs) === realpathOrAncestor(projectRoot)) {
+        throw new Error('Refusing to delete the project root folder');
+      }
+      if (!fs.existsSync(abs)) throw new Error(`Path not found: ${p}`);
+      const st = fs.lstatSync(abs);
+      if (st.isDirectory()) {
+        if (recursive) fs.rmSync(abs, { recursive: true, force: false });
+        else fs.rmdirSync(abs);
+      } else {
+        fs.unlinkSync(abs);
+      }
+      return `Deleted ${relOf(abs)}`;
+    }
+  },
+  {
+    name: 'move_file',
+    description: 'Move or rename a file or folder inside the project folder. Both source and destination are jailed and protected by the git internal write guard.',
+    inputSchema: { type: 'object', properties: { source: { type: 'string' }, destination: { type: 'string' } }, required: ['source', 'destination'] },
+    write: true,
+    run: ({ source, destination }) => {
+      const srcAbs = resolveInProject(source);
+      const dstAbs = resolveInProject(destination);
+      assertNotGitInternal(srcAbs);
+      assertNotGitInternal(dstAbs);
+      if (realpathOrAncestor(srcAbs) === realpathOrAncestor(projectRoot)) {
+        throw new Error('Refusing to move the project root folder');
+      }
+      if (!fs.existsSync(srcAbs)) throw new Error(`Source not found: ${source}`);
+      fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+      try {
+        fs.renameSync(srcAbs, dstAbs);
+      } catch (err) {
+        if (err && err.code === 'EXDEV') {
+          fs.cpSync(srcAbs, dstAbs, { recursive: true });
+          fs.rmSync(srcAbs, { recursive: true, force: true });
+        } else {
+          throw err;
+        }
+      }
+      return `Moved ${relOf(srcAbs)} -> ${relOf(dstAbs)}`;
+    }
+  },
+  {
     name: 'list_directory',
     description: 'List files and folders in a project directory.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
@@ -732,6 +856,38 @@ const TOOLS = [
         return `[FILE] ${e.name} (${size} bytes)`;
       });
       return `Directory: ${relOf(abs)}\n\n${lines.join('\n') || '(empty)'}`;
+    }
+  },
+  {
+    name: 'directory_tree',
+    description: 'Return a compact, depth-limited ASCII directory tree of the project (skips node_modules/.git/build folders).',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, max_depth: { type: 'number' }, max_entries: { type: 'number' } } },
+    run: ({ path: p, max_depth, max_entries }) => {
+      const abs = resolveInProject(p || '.');
+      if (!fs.statSync(abs).isDirectory()) throw new Error(`Not a directory: ${p}`);
+      const depth = Math.max(1, Math.min(Number(max_depth) || 3, 8));
+      const limit = Math.max(10, Math.min(Number(max_entries) || 200, 1000));
+      return `${relOf(abs)}/\n${buildTree(abs, depth, limit)}`;
+    }
+  },
+  {
+    name: 'find_files',
+    description: 'Find files by glob pattern (e.g. "*.js", "src/**/*.ts", "*test*") across the project (skips node_modules/.git).',
+    inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' }, max_results: { type: 'number' } }, required: ['pattern'] },
+    run: ({ pattern, path: p, max_results }) => {
+      const base = resolveInProject(p || '.');
+      const limit = Math.max(1, Math.min(Number(max_results) || 200, 1000));
+      const re = globToRegExp(pattern);
+      const files = fs.statSync(base).isDirectory() ? walkFiles(base) : [base];
+      const matches = [];
+      for (const f of files) {
+        const rel = relOf(f);
+        if (re.test(rel)) {
+          matches.push(rel);
+          if (matches.length >= limit) break;
+        }
+      }
+      return matches.length ? matches.join('\n') : 'No files matched.';
     }
   },
   {
@@ -826,14 +982,40 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: { path: { type: 'string' } } },
     run: async ({ path: p }) => {
       const gArgs = ['diff', '--no-ext-diff', '--no-textconv'];
-      if (p) {
-        if (String(p).includes('\0')) throw new Error('Invalid path');
-        const abs = resolveInProject(p);
-        const rel = path.relative(realpathOrAncestor(projectRoot), abs).split(path.sep).join('/');
-        if (rel.startsWith('..') || path.isAbsolute(rel) || rel.startsWith(':')) throw new Error(`Path escapes project folder: ${p}`);
-        gArgs.push('--', rel || '.');
-      }
+      if (p) gArgs.push('--', resolveGitRelPath(p));
       return (await runGit(gArgs)).output || '(no diff)';
+    }
+  },
+  {
+    name: 'git_log',
+    description: 'Show recent git commit history (optionally filtered by path, limit, or since date).',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, limit: { type: 'number' }, since: { type: 'string' } } },
+    run: async ({ path: p, limit, since }) => {
+      const n = Math.max(1, Math.min(Number(limit) || 20, 100));
+      const gArgs = ['log', '-n', String(n), '--date=short', '--pretty=format:%h %ad %an — %s'];
+      if (since) {
+        const cleanSince = String(since).trim();
+        if (!cleanSince || cleanSince.startsWith('-') || cleanSince.includes('\0')) throw new Error('Invalid since value');
+        gArgs.push(`--since=${cleanSince}`);
+      }
+      if (p) gArgs.push('--', resolveGitRelPath(p));
+      return (await runGit(gArgs)).output || '(no commits)';
+    }
+  },
+  {
+    name: 'git_blame',
+    description: 'Run git blame on a jailed file (optionally sliced by start_line/end_line).',
+    inputSchema: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'number' }, end_line: { type: 'number' } }, required: ['path'] },
+    run: async ({ path: p, start_line, end_line }) => {
+      const rel = resolveGitRelPath(p);
+      const gArgs = ['blame', '--date=short'];
+      if (start_line || end_line) {
+        const s = Math.max(1, Math.floor(Number(start_line) || 1));
+        const e = end_line ? Math.max(s, Math.floor(Number(end_line))) : s + 99;
+        gArgs.push('-L', `${s},${e}`);
+      }
+      gArgs.push('--', rel);
+      return capText((await runGit(gArgs)).output || '(no blame output)');
     }
   },
   {
@@ -867,8 +1049,8 @@ function setProject(p) {
   saveRecents();
 }
 
-const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'fetch_url', 'get_current_project']);
-const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'directory_tree', 'find_files', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'git_log', 'git_blame', 'fetch_url', 'get_current_project']);
+const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'delete_file', 'move_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
 const OPEN_WORLD_TOOLS = new Set(['fetch_url']);
 
 function toolList() {

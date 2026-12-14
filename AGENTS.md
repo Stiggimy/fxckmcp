@@ -5,7 +5,7 @@
 
 ## Repository Layout
 - `fxckmcp.js` — CLI entrypoint & launcher (`fxckmcp [folder]`, `doctor`, `status`, `logs`, `install-autostart`, `uninstall-autostart`).
-- `server.js` — Hardened HTTP/MCP server, 18 built-in tools, folder jail, SSRF guard, OAuth 2.1 + PKCE, gzip compression, rotating logs, Tailscale Funnel & Cloudflare Quick Tunnel manager.
+- `server.js` — Hardened HTTP/MCP server, 24 built-in tools, folder jail, SSRF guard, OAuth 2.1 + PKCE, gzip compression, rotating logs, Tailscale Funnel & Cloudflare Quick Tunnel manager.
 - `dashboard.js` — Embedded dark-mode HTML/CSS/JS web dashboard (loopback-only).
 - `scripts/` — Windows `.bat`, PowerShell 24x7 watchdog (`fxckmcp-watchdog.ps1`), and silent `.vbs` launcher.
 - `install.ps1` / `install.sh` — One-line installers for Windows and macOS/Linux.

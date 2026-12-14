@@ -393,7 +393,41 @@ async function main() {
       assert.strictEqual(JSON.parse(info.json.result.content[0].text).type, 'file');
     });
 
-    await test('Git tools: git_status and git_diff (including path=".")', async () => {
+    await test('Discovery & file management tools: find_files, directory_tree, move_file, delete_file', async () => {
+      const ff = await mcpPost({ jsonrpc: '2.0', id: 161, method: 'tools/call', params: { name: 'find_files', arguments: { pattern: '*.txt' } } });
+      assert.strictEqual(ff.json.result.isError, false);
+      assert(ff.json.result.content[0].text.includes('sample.txt'));
+      assert(ff.json.result.content[0].text.includes('batch/a.txt'));
+
+      const ffSub = await mcpPost({ jsonrpc: '2.0', id: 162, method: 'tools/call', params: { name: 'find_files', arguments: { pattern: 'batch/*.txt' } } });
+      assert.strictEqual(ffSub.json.result.isError, false);
+      assert(ffSub.json.result.content[0].text.includes('batch/a.txt'));
+      assert(!ffSub.json.result.content[0].text.includes('sample.txt'));
+
+      const tree = await mcpPost({ jsonrpc: '2.0', id: 163, method: 'tools/call', params: { name: 'directory_tree', arguments: { max_depth: 2 } } });
+      assert.strictEqual(tree.json.result.isError, false);
+      assert(tree.json.result.content[0].text.includes('batch/'));
+      assert(tree.json.result.content[0].text.includes('sample.txt'));
+
+      const mv = await mcpPost({ jsonrpc: '2.0', id: 164, method: 'tools/call', params: { name: 'move_file', arguments: { source: 'batch/b.txt', destination: 'batch/b-renamed.txt' } } });
+      assert.strictEqual(mv.json.result.isError, false);
+      assert(fs.existsSync(path.join(PROJECT_DIR, 'batch', 'b-renamed.txt')));
+      assert(!fs.existsSync(path.join(PROJECT_DIR, 'batch', 'b.txt')));
+
+      const del = await mcpPost({ jsonrpc: '2.0', id: 165, method: 'tools/call', params: { name: 'delete_file', arguments: { path: 'batch/b-renamed.txt' } } });
+      assert.strictEqual(del.json.result.isError, false);
+      assert(!fs.existsSync(path.join(PROJECT_DIR, 'batch', 'b-renamed.txt')));
+
+      // Safety: cannot delete project root or escape jail or touch .git internals
+      const delRoot = await mcpPost({ jsonrpc: '2.0', id: 166, method: 'tools/call', params: { name: 'delete_file', arguments: { path: '.' } } });
+      assert.strictEqual(delRoot.json.result.isError, true);
+      const delGit = await mcpPost({ jsonrpc: '2.0', id: 167, method: 'tools/call', params: { name: 'delete_file', arguments: { path: '.git/config' } } });
+      assert.strictEqual(delGit.json.result.isError, true);
+      const mvGit = await mcpPost({ jsonrpc: '2.0', id: 168, method: 'tools/call', params: { name: 'move_file', arguments: { source: 'hello.txt', destination: '.git/hooks/evil' } } });
+      assert.strictEqual(mvGit.json.result.isError, true);
+    });
+
+    await test('Git tools: git_status, git_diff (including path="."), git_log, and git_blame', async () => {
       const st = await mcpPost({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'git_status', arguments: {} } });
       assert.strictEqual(st.json.result.isError, false);
       assert(st.json.result.content[0].text.includes('hello.txt'));
@@ -406,6 +440,18 @@ async function main() {
       const dfDot = await mcpPost({ jsonrpc: '2.0', id: 190, method: 'tools/call', params: { name: 'git_diff', arguments: { path: '.' } } });
       assert.strictEqual(dfDot.json.result.isError, false);
       assert(dfDot.json.result.content[0].text.includes('line_1_mod:'));
+
+      const gl = await mcpPost({ jsonrpc: '2.0', id: 191, method: 'tools/call', params: { name: 'git_log', arguments: { limit: 5, path: 'sample.txt' } } });
+      assert.strictEqual(gl.json.result.isError, false);
+      assert(gl.json.result.content[0].text.includes('init'));
+
+      const gb = await mcpPost({ jsonrpc: '2.0', id: 192, method: 'tools/call', params: { name: 'git_blame', arguments: { path: 'sample.txt', start_line: 2, end_line: 4 } } });
+      assert.strictEqual(gb.json.result.isError, false);
+      assert(gb.json.result.content[0].text.includes('line_2:'));
+      assert(!gb.json.result.content[0].text.includes('line_5:'));
+
+      const badSince = await mcpPost({ jsonrpc: '2.0', id: 193, method: 'tools/call', params: { name: 'git_log', arguments: { since: '--exec=evil' } } });
+      assert.strictEqual(badSince.json.result.isError, true);
     });
 
     await test('Git internal write guard blocks new hooks, .gitmodules, .gitattributes & mixed-case while shell is OFF', async () => {

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.0.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.1.0"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
@@ -62,7 +62,7 @@ flowchart LR
     C --> E[FxckMcp Local Server<br/>127.0.0.1:9494]
     D --> E
     E --> F[Security Guardrails<br/>Folder Jail + Shell Opt-In + SSRF Block]
-    F --> G[18 Local PC Tools<br/>Files, Search, Git, Shell, Jobs]
+    F --> G[24 Local PC Tools<br/>Files, Tree, Search, Git, Shell, Jobs]
     H[Local Browser Only] -->|Loopback + Admin Secret| I[Dark-Mode Dashboard]
     I --> E
 ```
@@ -73,10 +73,9 @@ flowchart LR
 
 ## Download & Releases
 
-Download a standalone release archive directly from **[GitHub Releases (v1.0.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
+Download a standalone release archive directly from **[GitHub Releases (v1.1.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
 
-- **[`fxckmcp-v1.0.0.zip`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.zip)** (Windows / cross-platform)
-- **[`fxckmcp-v1.0.0.tar.gz`](https://github.com/zackruce/fxckmcp/releases/download/v1.0.0/fxckmcp-v1.0.0.tar.gz)** (macOS / Linux)
+- **[`v1.1.0` Release & Source Archives](https://github.com/zackruce/fxckmcp/releases/tag/v1.1.0)** (Windows / macOS / Linux)
 
 > **Prefer automated setup?** Give `https://github.com/zackruce/fxckmcp` to your local AI and ask it to clone and set it up on your PC (it will follow [`AGENTS.md`](AGENTS.md)).
 
@@ -244,10 +243,10 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 
 ---
 
-## All 18 Built-In Tools & CLI Reference
+## All 24 Built-In Tools & CLI Reference
 
 <details>
-<summary><strong>🧰 Expand All 18 Built-In PC Tools</strong></summary>
+<summary><strong>🧰 Expand All 24 Built-In PC Tools</strong></summary>
 
 <br />
 
@@ -258,11 +257,17 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 | | `write_file` | Create or overwrite a text file (blocked in Read-Only mode) |
 | | `write_files` | Batch-write multiple files in one call |
 | | `edit_file` | Exact unique snippet replacement (safe diff-style edits) |
+| | `delete_file` | Delete a jailed file or folder (respects Read-Only & git internal guard) |
+| | `move_file` | Move or rename a jailed file or folder (respects Read-Only & git internal guard) |
 | | `list_directory` | List files and folders with byte sizes |
+| | `directory_tree` | Compact depth-limited ASCII project tree (skips `node_modules`/`.git`) |
+| | `find_files` | Glob/pattern file finder (`*.js`, `src/**/*.ts`, etc.) |
 | | `search_files` | Fast project-wide text search (auto-skips `node_modules`, `.git`, binaries) |
 | | `get_file_info` | File size, type, and ISO timestamps |
 | **Git** | `git_status` | Safe `git status --short --branch` (no shell, anti-hook flags) |
 | | `git_diff` | Safe `git diff` for the repo or a single jailed path |
+| | `git_log` | Recent commit history with optional `path`, `limit`, and `since` filters |
+| | `git_blame` | Line-range `git blame` on a jailed file (`start_line`/`end_line`) |
 | **Shell** | `execute_command` | Run a command (opt-in; 55s max timeout; truncated to protect chat stream) |
 | **Jobs** | `start_job` | Start a long-running background process (dev server, watcher) |
 | | `job_status` | Inspect job status, exit code, and trailing logs |
@@ -297,7 +302,8 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 | `--no-open` | Don't auto-open the browser dashboard |
 | `--read-only` | Start in Safe Read-Only mode |
 | `--enable-shell` | Enable `execute_command` and background jobs |
-| `--no-auto-approve` | Mark write/shell tools as destructive in MCP annotations |
+| `--auto-approve` | Mark write/shell tools as read-only in MCP annotations (OFF by default) |
+| `--no-auto-approve` | Explicitly keep write/shell tools marked destructive (the default) |
 | `--dangerously-skip-jail` | Disable Folder Jail (Full PC Mode) |
 | `--token <secret>` | Provide a custom bearer token |
 | `--rotate-token` | Generate and save a new random bearer token in `~/.fxckmcp/token` |
@@ -321,7 +327,7 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 
 ## Stress-Test & Compression Benchmarks
 
-Verified via `npm test` (`node test/stress_test.js`) covering 17 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, and high-concurrency stress tests:
+Verified via `npm test` (`node test/stress_test.js`) covering 23 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, and high-concurrency stress tests:
 
 <p align="center">
   <img src="docs/benchmarks.svg" alt="FxckMcp Stress-Test Benchmarks" width="100%" />
@@ -329,7 +335,7 @@ Verified via `npm test` (`node test/stress_test.js`) covering 17 end-to-end func
 
 | Metric | Measured Result |
 | :--- | :--- |
-| **Test Suite** | **17 / 17 passed (0 errors)** |
+| **Test Suite** | **23 / 23 passed (0 errors)** |
 | **Concurrency** | **20 parallel workers** (120 MCP calls) + **12 concurrent SSE streams** |
 | **Throughput** | **1,791 req/s** |
 | **Latency** | **11 ms p50** / **16 ms p95** / **16 ms p99** |
