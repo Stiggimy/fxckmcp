@@ -725,7 +725,7 @@ async function main() {
       assert.strictEqual(r.status, 403);
     });
 
-    await test('CLI QoL subcommands: fxckmcp tools --json and fxckmcp url --json / --raw', async () => {
+    await test('CLI QoL subcommands: fxckmcp tools --json, url --json/--raw, status --json, and loopback GET /api/tools', async () => {
       const cliEnv = { ...process.env, FXCKMCP_TOKEN: TOKEN, FXCKMCP_HOME: path.join(TMP_BASE, 'cli-home') };
       const tRes = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'tools', '--port', String(PORT), '--json'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
       assert.strictEqual(tRes.status, 0, tRes.stderr);
@@ -742,6 +742,19 @@ async function main() {
       const uRaw = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'url', '--port', String(PORT), '--raw'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
       assert.strictEqual(uRaw.status, 0, uRaw.stderr);
       assert.strictEqual(uRaw.stdout.trim(), `http://127.0.0.1:${PORT}/mcp/${TOKEN}`);
+
+      const sRes = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'status', '--port', String(PORT), '--json'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
+      assert.strictEqual(sRes.status, 0, sRes.stderr);
+      const sJson = JSON.parse(sRes.stdout);
+      assert.strictEqual(sJson.ok, true);
+      assert.strictEqual(sJson.service, 'FxckMcp');
+
+      // Loopback-only GET /api/tools requires admin secret and rejects tunnel headers
+      assert.strictEqual((await req('GET', '/api/tools')).status, 401);
+      assert.strictEqual((await req('GET', '/api/tools', { headers: { 'x-fxckmcp-admin': adminSecret, 'X-Forwarded-For': '1.2.3.4' } })).status, 404);
+      const apiTools = await req('GET', '/api/tools', { headers: { 'x-fxckmcp-admin': adminSecret } });
+      assert.strictEqual(apiTools.status, 200);
+      assert(apiTools.json.count >= 26 && Array.isArray(apiTools.json.tools));
     });
 
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {

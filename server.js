@@ -1847,6 +1847,20 @@ const server = http.createServer(async (req, res) => {
       const d = dashboardData();
       return sendJson(res, 200, { status: d.status, version: d.version, project: d.project, toolsCount: d.toolsCount, sseSessions: d.sseSessions, mcpSessions: d.mcpSessions, uptimeSec: d.uptimeSec });
     }
+    if (req.method === 'GET' && url.pathname === '/api/tools') {
+      const items = toolList().map((t) => {
+        const meta = TOOLS.find((x) => x.name === t.name);
+        const blocked = (meta && meta.write && READ_ONLY) || (meta && meta.shell && DISABLE_SHELL);
+        return {
+          name: t.name,
+          description: t.description,
+          kind: meta && meta.shell ? 'shell' : (meta && meta.write ? 'write' : 'read'),
+          blocked: Boolean(blocked),
+          annotations: t.annotations
+        };
+      });
+      return sendJson(res, 200, { count: items.length, readOnly: READ_ONLY, disableShell: DISABLE_SHELL, skipJail: SKIP_JAIL, tools: items });
+    }
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = await readJsonBody(req);
       try { setProject(p); return sendJson(res, 200, { success: true, project: projectRoot }); }

@@ -48,7 +48,7 @@ function printHelp() {
 Usage:
   fxckmcp [project-folder] [options]
   fxckmcp doctor [--port 9494]
-  fxckmcp status [--port 9494]
+  fxckmcp status [--port 9494] [--json]
   fxckmcp url [--port 9494] [--raw] [--json]
   fxckmcp tools [--port 9494] [--json]
   fxckmcp logs [--lines 50]
@@ -195,8 +195,13 @@ async function runDoctor() {
 }
 
 async function runStatus() {
+  const wantJson = args.includes('--json');
   try {
     const { data } = await httpGetJson(`http://127.0.0.1:${PORT}/health`, 3000);
+    if (wantJson) {
+      console.log(JSON.stringify(data, null, 2));
+      process.exit(0);
+    }
     console.log(`FxckMcp Status (127.0.0.1:${PORT})`);
     console.log(`  Status:     ${data.ok ? 'ONLINE' : 'DEGRADED'} (v${data.version}, PID ${data.pid})`);
     console.log(`  Project:    ${data.project}`);
@@ -209,7 +214,11 @@ async function runStatus() {
     }
     process.exit(0);
   } catch (err) {
-    console.error(`FxckMcp is not responding on 127.0.0.1:${PORT} (${err.message})`);
+    if (wantJson) {
+      console.log(JSON.stringify({ ok: false, port: PORT, error: err.message }, null, 2));
+    } else {
+      console.error(`FxckMcp is not responding on 127.0.0.1:${PORT} (${err.message})`);
+    }
     process.exit(1);
   }
 }

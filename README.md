@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.1.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.2.0"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
@@ -73,9 +73,9 @@ flowchart LR
 
 ## Download & Releases
 
-Download a standalone release archive directly from **[GitHub Releases (v1.1.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
+Download a standalone release archive directly from **[GitHub Releases (v1.2.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
 
-- **[`v1.1.0` Release & Source Archives](https://github.com/zackruce/fxckmcp/releases/tag/v1.1.0)** (Windows / macOS / Linux)
+- **[`v1.2.0` Release & Source Archives](https://github.com/zackruce/fxckmcp/releases/tag/v1.2.0)** (Windows / macOS / Linux)
 
 > **Prefer automated setup?** Give `https://github.com/zackruce/fxckmcp` to your local AI and ask it to clone and set it up on your PC (it will follow [`AGENTS.md`](AGENTS.md)).
 
@@ -290,7 +290,7 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 ```bash
 node fxckmcp.js [project-folder] [options]
 node fxckmcp.js doctor [--port 9494]          # Verify Node, Git, Tailscale, Cloudflared, port, permissions
-node fxckmcp.js status [--port 9494]          # Live health, tunnel URL, sessions, p50/p95 latency, gzip savings
+node fxckmcp.js status [--port 9494] [--json] # Live health, tunnel URL, sessions, p50/p95 latency, gzip savings
 node fxckmcp.js url [--port 9494] [--raw|--json] # Print ready-to-paste MCP/SSE/dashboard URLs
 node fxckmcp.js tools [--port 9494] [--json]  # List all available MCP tools (live from server or offline)
 node fxckmcp.js logs [--lines 50]             # Tail rotating server.log and watchdog.log

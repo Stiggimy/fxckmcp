@@ -208,6 +208,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 8px;
   }
   .cmd-box code { flex: 1; font-family: var(--mono); font-size: 12px; color: #a5f3fc; }
+  .tools-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+  .tools-bar input {
+    flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 11px; color: var(--text); font-size: 12.5px;
+  }
+  .tools-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 8px; max-height: 260px; overflow: auto;
+  }
+  .tool-item {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 9px;
+    padding: 9px 11px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .tool-item.blocked { opacity: 0.55; }
+  .tool-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .tool-name { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--text); }
+  .tool-desc { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .tag { font-size: 10px; font-weight: 700; text-transform: uppercase; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--border); }
+  .tag.read { color: var(--green); border-color: rgba(16,185,129,0.35); }
+  .tag.write { color: var(--amber); border-color: rgba(245,158,11,0.35); }
+  .tag.shell { color: var(--red); border-color: rgba(239,68,68,0.35); }
+  .tag.off { color: var(--muted); }
   .toast {
     position: fixed; bottom: 20px; right: 20px; background: var(--surface-2);
     border: 1px solid var(--accent); color: var(--text); padding: 10px 16px;
@@ -391,12 +413,59 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
     </div>
   </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>4. Available MCP Tools</h2>
+      <span class="badge" id="toolsSummaryBadge">Loading tools...</span>
+    </div>
+    <div class="tools-bar">
+      <input id="toolFilter" type="text" placeholder="Filter tools by name or description..." aria-label="Filter MCP tools">
+    </div>
+    <div class="tools-grid" id="toolsGrid">
+      <div class="empty">Loading tool catalog...</div>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script nonce="__FXCKMCP_NONCE__">
 const ADMIN = '__FXCKMCP_ADMIN__';
 let rawMcpUrl = '';
 let mcpUrlRevealed = false;
+let cachedTools = [];
+
+function renderTools() {
+  const grid = document.getElementById('toolsGrid');
+  const badge = document.getElementById('toolsSummaryBadge');
+  const q = (document.getElementById('toolFilter').value || '').trim().toLowerCase();
+  const filtered = cachedTools.filter(function(t) {
+    return !q || t.name.toLowerCase().indexOf(q) !== -1 || t.description.toLowerCase().indexOf(q) !== -1;
+  });
+  const activeCount = cachedTools.filter(function(t) { return !t.blocked; }).length;
+  badge.textContent = activeCount + ' / ' + cachedTools.length + ' active';
+  if (!filtered.length) {
+    grid.innerHTML = '<div class="empty">No tools match your filter.</div>';
+    return;
+  }
+  grid.innerHTML = filtered.map(function(t) {
+    const tagCls = t.blocked ? 'off' : t.kind;
+    const tagTxt = t.blocked ? 'blocked' : t.kind;
+    return '<div class="tool-item' + (t.blocked ? ' blocked' : '') + '">' +
+      '<div class="tool-head"><span class="tool-name">' + esc(t.name) + '</span><span class="tag ' + tagCls + '">' + esc(tagTxt) + '</span></div>' +
+      '<div class="tool-desc">' + esc(t.description) + '</div>' +
+      '</div>';
+  }).join('');
+}
+
+async function refreshTools() {
+  try {
+    const r = await api('/api/tools');
+    if (Array.isArray(r.tools)) {
+      cachedTools = r.tools;
+      renderTools();
+    }
+  } catch {}
+}
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
@@ -691,9 +760,12 @@ document.getElementById('jobsBox').addEventListener('click', function(event) {
   const btn = event.target.closest('button[data-stop-job]');
   if (btn) stopJob(btn.getAttribute('data-stop-job'));
 });
+document.getElementById('toolFilter').addEventListener('input', renderTools);
 
 tick();
+refreshTools();
 setInterval(tick, 2000);
+setInterval(refreshTools, 6000);
 </script>
 </body>
 </html>`;
