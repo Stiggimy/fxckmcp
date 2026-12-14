@@ -436,7 +436,7 @@ function startJob(command) {
 }
 
 // ---------------------------------------------------------------------------
-// Tools (24 built-in tools)
+// Tools (27 built-in tools)
 // ---------------------------------------------------------------------------
 const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '__pycache__', '.venv', 'venv']);
 
@@ -793,6 +793,47 @@ const TOOLS = [
     }
   },
   {
+    name: 'multi_edit_file',
+    description: 'Apply multiple exact text replacements to a single file atomically. Validates every edit before writing so the file is never left half-edited.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        edits: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              old_text: { type: 'string' },
+              new_text: { type: 'string' }
+            },
+            required: ['old_text', 'new_text']
+          }
+        }
+      },
+      required: ['path', 'edits']
+    },
+    write: true,
+    run: ({ path: p, edits }) => {
+      const abs = resolveInProject(p);
+      assertNotGitInternal(abs);
+      if (!Array.isArray(edits) || !edits.length) throw new Error('edits must be a non-empty array');
+      if (edits.length > 100) throw new Error('Too many edits (max 100 per call)');
+      let text = readTextFile(abs);
+      for (let i = 0; i < edits.length; i++) {
+        const { old_text, new_text } = edits[i] || {};
+        if (typeof old_text !== 'string' || !old_text.length) throw new Error(`Edit #${i + 1}: old_text must be a non-empty string`);
+        if (typeof new_text !== 'string') throw new Error(`Edit #${i + 1}: new_text must be a string`);
+        const first = text.indexOf(old_text);
+        if (first < 0) throw new Error(`Edit #${i + 1}: old_text not found (no changes written)`);
+        if (text.indexOf(old_text, first + 1) >= 0) throw new Error(`Edit #${i + 1}: old_text is not unique (no changes written)`);
+        text = text.slice(0, first) + new_text + text.slice(first + old_text.length);
+      }
+      fs.writeFileSync(abs, text, 'utf8');
+      return `Applied ${edits.length} atomic edit(s) to ${relOf(abs)}`;
+    }
+  },
+  {
     name: 'delete_file',
     description: 'Delete a file (or empty directory; pass recursive: true for non-empty directories) inside the project folder. Blocked in Read-Only mode and protected by the git internal write guard.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['path'] },
@@ -892,18 +933,80 @@ const TOOLS = [
   },
   {
     name: 'search_files',
-    description: 'Search file contents for a text query across the project (skips node_modules/.git and binary files).',
-    inputSchema: { type: 'object', properties: { query: { type: 'string' }, path: { type: 'string' } }, required: ['query'] },
-    run: ({ query, path: p }) => {
+    description: 'Search file contents across the project (skips node_modules/.git and binary files). Supports literal or regex search, case-insensitive matching, file_pattern glob filtering, and context lines.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        path: { type: 'string' },
+        regex: { type: 'boolean' },
+        case_insensitive: { type: 'boolean' },
+        file_pattern: { type: 'string' },
+        context_lines: { type: 'number' },
+        max_results: { type: 'number' }
+      },
+      required: ['query']
+    },
+    run: ({ query, path: p, regex, case_insensitive, file_pattern, context_lines, max_results }) => {
+      const q = String(query ?? '');
+      if (!q.length) throw new Error('query must be a non-empty string');
+      if (regex && q.length > 200) throw new Error('Regex query too long (max 200 chars)');
+      let matcher;
+      if (regex) {
+        let re;
+        try { re = new RegExp(q, case_insensitive ? 'i' : ''); }
+        catch (err) { throw new Error(`Invalid regex: ${err.message}`); }
+        matcher = (line) => re.test(line);
+      } else if (case_insensitive) {
+        const needle = q.toLowerCase();
+        matcher = (line) => line.toLowerCase().includes(needle);
+      } else {
+        matcher = (line) => line.includes(q);
+      }
+      const fileRe = file_pattern ? globToRegExp(file_pattern) : null;
+      const ctx = Math.max(0, Math.min(Math.floor(Number(context_lines) || 0), 5));
+      const limit = Math.max(1, Math.min(Math.floor(Number(max_results) || 200), 500));
       const base = resolveInProject(p || '.');
       const files = fs.statSync(base).isDirectory() ? walkFiles(base) : [base];
       const hits = [];
+      let matchCount = 0;
       for (const f of files) {
+        if (matchCount >= limit) break;
+        const rel = relOf(f);
+        if (fileRe && !fileRe.test(rel)) continue;
         try { if (fs.statSync(f).size > 2 * 1024 * 1024) continue; } catch { continue; }
         let text; try { text = readTextFile(f); } catch { continue; }
-        text.split('\n').forEach((line, i) => {
-          if (line.includes(query) && hits.length < 200) hits.push(`${relOf(f)}:${i + 1}: ${line.trim().slice(0, 200)}`);
-        });
+        const lines = text.split('\n');
+        const matchedIdx = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (matcher(lines[i])) {
+            matchedIdx.push(i);
+            matchCount++;
+            if (matchCount >= limit) break;
+          }
+        }
+        if (!matchedIdx.length) continue;
+        if (ctx === 0) {
+          for (const i of matchedIdx) {
+            hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 200)}`);
+          }
+        } else {
+          const matchSet = new Set(matchedIdx);
+          const emitted = new Set();
+          let lastLine = -2;
+          for (const idx of matchedIdx) {
+            const start = Math.max(0, idx - ctx);
+            const end = Math.min(lines.length - 1, idx + ctx);
+            if (lastLine >= 0 && start > lastLine + 1) hits.push('--');
+            for (let j = start; j <= end; j++) {
+              if (emitted.has(j)) continue;
+              emitted.add(j);
+              const sep = matchSet.has(j) ? ':' : '-';
+              hits.push(`${rel}${sep}${j + 1}${sep} ${lines[j].replace(/\r$/, '').slice(0, 200)}`);
+              lastLine = j;
+            }
+          }
+        }
       }
       return hits.length ? hits.join('\n') : 'No matches.';
     }
@@ -1019,6 +1122,31 @@ const TOOLS = [
     }
   },
   {
+    name: 'git_show',
+    description: 'Inspect a git commit or ref safely (defaults to HEAD; pass stat_only: true for summary without full diff).',
+    inputSchema: { type: 'object', properties: { rev: { type: 'string' }, stat_only: { type: 'boolean' } } },
+    run: async ({ rev, stat_only }) => {
+      const target = rev ? String(rev).trim() : 'HEAD';
+      if (!target || target.startsWith('-') || !/^[A-Za-z0-9._/~^@:+-]+$/.test(target) || target.includes('..')) {
+        throw new Error('Invalid git revision');
+      }
+      const gArgs = ['show', '--no-ext-diff', '--no-textconv'];
+      if (stat_only) gArgs.push('--stat');
+      gArgs.push(target);
+      return capText((await runGit(gArgs)).output || '(empty commit)');
+    }
+  },
+  {
+    name: 'git_branches',
+    description: 'List git branches with their latest commit and upstream tracking info (pass all: true to include remote branches).',
+    inputSchema: { type: 'object', properties: { all: { type: 'boolean' } } },
+    run: async ({ all }) => {
+      const gArgs = ['branch', '-vv'];
+      if (all) gArgs.splice(1, 0, '-a');
+      return capText((await runGit(gArgs)).output || '(no branches)');
+    }
+  },
+  {
     name: 'fetch_url',
     description: 'Fetch an https URL (documentation, API reference) and return its text.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
@@ -1049,8 +1177,8 @@ function setProject(p) {
   saveRecents();
 }
 
-const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'directory_tree', 'find_files', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'git_log', 'git_blame', 'fetch_url', 'get_current_project']);
-const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'delete_file', 'move_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
+const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'directory_tree', 'find_files', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'git_log', 'git_blame', 'git_show', 'git_branches', 'fetch_url', 'get_current_project']);
+const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'multi_edit_file', 'delete_file', 'move_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
 const OPEN_WORLD_TOOLS = new Set(['fetch_url']);
 
 function toolList() {

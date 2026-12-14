@@ -62,7 +62,7 @@ flowchart LR
     C --> E[FxckMcp Local Server<br/>127.0.0.1:9494]
     D --> E
     E --> F[Security Guardrails<br/>Folder Jail + Shell Opt-In + SSRF Block]
-    F --> G[24 Local PC Tools<br/>Files, Tree, Search, Git, Shell, Jobs]
+    F --> G[27 Local PC Tools<br/>Files, Tree, Search, Git, Shell, Jobs]
     H[Local Browser Only] -->|Loopback + Admin Secret| I[Dark-Mode Dashboard]
     I --> E
 ```
@@ -243,10 +243,10 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 
 ---
 
-## All 24 Built-In Tools & CLI Reference
+## All 27 Built-In Tools & CLI Reference
 
 <details>
-<summary><strong>🧰 Expand All 24 Built-In PC Tools</strong></summary>
+<summary><strong>🧰 Expand All 27 Built-In PC Tools</strong></summary>
 
 <br />
 
@@ -257,17 +257,20 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 | | `write_file` | Create or overwrite a text file (blocked in Read-Only mode) |
 | | `write_files` | Batch-write multiple files in one call |
 | | `edit_file` | Exact unique snippet replacement (safe diff-style edits) |
+| | `multi_edit_file` | Atomic multi-hunk file editor (validates all edits before writing so files are never left half-edited) |
 | | `delete_file` | Delete a jailed file or folder (respects Read-Only & git internal guard) |
 | | `move_file` | Move or rename a jailed file or folder (respects Read-Only & git internal guard) |
 | | `list_directory` | List files and folders with byte sizes |
 | | `directory_tree` | Compact depth-limited ASCII project tree (skips `node_modules`/`.git`) |
 | | `find_files` | Glob/pattern file finder (`*.js`, `src/**/*.ts`, etc.) |
-| | `search_files` | Fast project-wide text search (auto-skips `node_modules`, `.git`, binaries) |
+| | `search_files` | Fast project-wide search with optional `regex`, `case_insensitive`, `file_pattern` glob, and `context_lines` |
 | | `get_file_info` | File size, type, and ISO timestamps |
 | **Git** | `git_status` | Safe `git status --short --branch` (no shell, anti-hook flags) |
 | | `git_diff` | Safe `git diff` for the repo or a single jailed path |
 | | `git_log` | Recent commit history with optional `path`, `limit`, and `since` filters |
 | | `git_blame` | Line-range `git blame` on a jailed file (`start_line`/`end_line`) |
+| | `git_show` | Safe commit/ref inspection (defaults to `HEAD`; supports `stat_only: true`) |
+| | `git_branches` | List local (or `all: true` remote) branches with latest commit & upstream tracking |
 | **Shell** | `execute_command` | Run a command (opt-in; 55s max timeout; truncated to protect chat stream) |
 | **Jobs** | `start_job` | Start a long-running background process (dev server, watcher) |
 | | `job_status` | Inspect job status, exit code, and trailing logs |
@@ -288,6 +291,8 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 node fxckmcp.js [project-folder] [options]
 node fxckmcp.js doctor [--port 9494]          # Verify Node, Git, Tailscale, Cloudflared, port, permissions
 node fxckmcp.js status [--port 9494]          # Live health, tunnel URL, sessions, p50/p95 latency, gzip savings
+node fxckmcp.js url [--port 9494] [--raw|--json] # Print ready-to-paste MCP/SSE/dashboard URLs
+node fxckmcp.js tools [--port 9494] [--json]  # List all available MCP tools (live from server or offline)
 node fxckmcp.js logs [--lines 50]             # Tail rotating server.log and watchdog.log
 node fxckmcp.js install-autostart [options]   # Install 24x7 headless boot service
 node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot service
@@ -327,7 +332,7 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 
 ## Stress-Test & Compression Benchmarks
 
-Verified via `npm test` (`node test/stress_test.js`) covering 23 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, and high-concurrency stress tests:
+Verified via `npm test` (`node test/stress_test.js`) covering 25 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, CLI, and high-concurrency stress tests:
 
 <p align="center">
   <img src="docs/benchmarks.svg" alt="FxckMcp Stress-Test Benchmarks" width="100%" />
@@ -335,7 +340,7 @@ Verified via `npm test` (`node test/stress_test.js`) covering 23 end-to-end func
 
 | Metric | Measured Result |
 | :--- | :--- |
-| **Test Suite** | **23 / 23 passed (0 errors)** |
+| **Test Suite** | **25 / 25 passed (0 errors)** |
 | **Concurrency** | **20 parallel workers** (120 MCP calls) + **12 concurrent SSE streams** |
 | **Throughput** | **1,791 req/s** |
 | **Latency** | **11 ms p50** / **16 ms p95** / **16 ms p99** |

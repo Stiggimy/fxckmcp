@@ -31,7 +31,7 @@ try {
 
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith('-') ? args[0] : '';
-const SUBCOMMANDS = new Set(['doctor', 'status', 'logs', 'install-autostart', 'uninstall-autostart', 'help']);
+const SUBCOMMANDS = new Set(['doctor', 'status', 'logs', 'tools', 'url', 'install-autostart', 'uninstall-autostart', 'help']);
 const subcommand = SUBCOMMANDS.has(cmd) ? cmd : '';
 
 function argValue(name, fallback) {
@@ -49,6 +49,8 @@ Usage:
   fxckmcp [project-folder] [options]
   fxckmcp doctor [--port 9494]
   fxckmcp status [--port 9494]
+  fxckmcp url [--port 9494] [--raw] [--json]
+  fxckmcp tools [--port 9494] [--json]
   fxckmcp logs [--lines 50]
   fxckmcp install-autostart [project-folder] [--port 9494] [--funnel] [--enable-shell] [--read-only]
   fxckmcp uninstall-autostart
@@ -372,9 +374,133 @@ function uninstallAutostart() {
   process.exit(0);
 }
 
+function readSavedToken() {
+  const fromArg = argValue('--token', process.env.FXCKMCP_TOKEN || '');
+  if (fromArg) return fromArg;
+  try {
+    const saved = fs.readFileSync(path.join(fxckMcpHome, 'token'), 'utf8').trim();
+    if (/^[0-9a-f]{32,}$/.test(saved)) return saved;
+  } catch {}
+  return '';
+}
+
+function httpPostJson(url, body, headers = {}, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const u = new URL(url);
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: u.pathname + u.search,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(payload),
+        ...headers
+      },
+      timeout: timeoutMs
+    }, (res) => {
+      let raw = '';
+      res.on('data', (d) => { raw += d; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, data: JSON.parse(raw) }); }
+        catch { reject(new Error('Invalid JSON response')); }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => { req.destroy(); reject(new Error('Request timed out')); });
+    req.write(payload);
+    req.end();
+  });
+}
+
+async function runUrl() {
+  const wantJson = args.includes('--json');
+  const wantRaw = args.includes('--raw');
+  const token = readSavedToken();
+  let health = null;
+  try {
+    const { data } = await httpGetJson(`http://127.0.0.1:${PORT}/health`, 2500);
+    health = data;
+  } catch {}
+  const base = (health && health.publicUrl) ? String(health.publicUrl).replace(/\/+$/, '') : `http://127.0.0.1:${PORT}`;
+  const mcpUrl = token ? `${base}/mcp/${token}` : `${base}/mcp`;
+  const sseUrl = token ? `${base}/sse/${token}` : `${base}/sse`;
+  const dashboardUrl = `http://127.0.0.1:${PORT}`;
+  if (wantRaw) {
+    console.log(mcpUrl);
+    process.exit(0);
+  }
+  if (wantJson) {
+    console.log(JSON.stringify({
+      online: Boolean(health && health.ok),
+      port: PORT,
+      tunnelMode: health ? health.tunnelMode : 'offline',
+      publicUrl: health ? (health.publicUrl || null) : null,
+      mcpUrl,
+      sseUrl,
+      dashboardUrl,
+      hasToken: Boolean(token)
+    }, null, 2));
+    process.exit(0);
+  }
+  console.log(`FxckMcp URLs (${health && health.ok ? `ONLINE on :${PORT}` : `OFFLINE / default :${PORT}`})`);
+  console.log(`  MCP (Claude/ChatGPT/Gemini): ${mcpUrl}`);
+  console.log(`  SSE (Legacy clients):        ${sseUrl}`);
+  console.log(`  Dashboard (Local):           ${dashboardUrl}`);
+  if (!token) console.log('  Note: No saved token found yet — start fxckmcp once to generate one.');
+  process.exit(0);
+}
+
+function parseOfflineTools() {
+  try {
+    const src = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8');
+    const out = [];
+    const re = /name:\s*'([a-z0-9_]+)',\s*\r?\n\s*description:\s*'([^']+)'/g;
+    let m;
+    while ((m = re.exec(src))) out.push({ name: m[1], description: m[2] });
+    return out;
+  } catch { return []; }
+}
+
+async function runTools() {
+  const wantJson = args.includes('--json');
+  const token = readSavedToken();
+  let tools = null;
+  let source = 'offline';
+  if (token) {
+    try {
+      const { status, data } = await httpPostJson(
+        `http://127.0.0.1:${PORT}/mcp`,
+        { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+        { Authorization: `Bearer ${token}` },
+        2500
+      );
+      if (status === 200 && data && data.result && Array.isArray(data.result.tools)) {
+        tools = data.result.tools;
+        source = `live (127.0.0.1:${PORT})`;
+      }
+    } catch {}
+  }
+  if (!tools) tools = parseOfflineTools();
+  if (wantJson) {
+    console.log(JSON.stringify({ source, count: tools.length, tools }, null, 2));
+    process.exit(0);
+  }
+  console.log(`FxckMcp Tools — ${tools.length} available (${source})\n`);
+  const pad = Math.max(18, ...tools.map((t) => t.name.length + 2));
+  for (const t of tools) {
+    const tag = t.annotations ? (t.annotations.readOnlyHint ? '[read] ' : '[write]') : '';
+    console.log(`  ${t.name.padEnd(pad)} ${tag ? tag + ' ' : ''}${t.description}`);
+  }
+  process.exit(0);
+}
+
 if (subcommand === 'doctor') { runDoctor(); return; }
 if (subcommand === 'status') { runStatus(); return; }
 if (subcommand === 'logs') { runLogs(); return; }
+if (subcommand === 'tools') { runTools(); return; }
+if (subcommand === 'url') { runUrl(); return; }
 if (subcommand === 'install-autostart') { installAutostart(); return; }
 if (subcommand === 'uninstall-autostart') { uninstallAutostart(); return; }
 

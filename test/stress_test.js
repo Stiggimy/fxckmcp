@@ -393,6 +393,60 @@ async function main() {
       assert.strictEqual(JSON.parse(info.json.result.content[0].text).type, 'file');
     });
 
+    await test('Atomic multi_edit_file and upgraded search_files (regex, case_insensitive, file_pattern, context_lines)', async () => {
+      const meOk = await mcpPost({
+        jsonrpc: '2.0', id: 1601, method: 'tools/call',
+        params: {
+          name: 'multi_edit_file',
+          arguments: {
+            path: 'hello.txt',
+            edits: [
+              { old_text: 'alpha', new_text: 'ALPHA_ONE' },
+              { old_text: 'gamma', new_text: 'GAMMA_THREE' }
+            ]
+          }
+        }
+      });
+      assert.strictEqual(meOk.json.result.isError, false);
+      const afterOk = fs.readFileSync(path.join(PROJECT_DIR, 'hello.txt'), 'utf8');
+      assert(afterOk.includes('ALPHA_ONE') && afterOk.includes('GAMMA_THREE'));
+
+      // Atomic rollback: second edit fails -> first edit must NOT be persisted
+      const meFail = await mcpPost({
+        jsonrpc: '2.0', id: 1602, method: 'tools/call',
+        params: {
+          name: 'multi_edit_file',
+          arguments: {
+            path: 'hello.txt',
+            edits: [
+              { old_text: 'ALPHA_ONE', new_text: 'SHOULD_NOT_WRITE' },
+              { old_text: 'DOES_NOT_EXIST_ANYWHERE', new_text: 'NOPE' }
+            ]
+          }
+        }
+      });
+      assert.strictEqual(meFail.json.result.isError, true);
+      const afterFail = fs.readFileSync(path.join(PROJECT_DIR, 'hello.txt'), 'utf8');
+      assert(afterFail.includes('ALPHA_ONE') && !afterFail.includes('SHOULD_NOT_WRITE'), 'multi_edit_file must remain atomic on failure');
+
+      // Upgraded search_files: regex + case_insensitive + file_pattern + context_lines
+      const sRe = await mcpPost({
+        jsonrpc: '2.0', id: 1603, method: 'tools/call',
+        params: { name: 'search_files', arguments: { query: 'alpha_one|gamma_three', regex: true, case_insensitive: true, file_pattern: 'hello.txt', context_lines: 1 } }
+      });
+      assert.strictEqual(sRe.json.result.isError, false);
+      const sText = sRe.json.result.content[0].text;
+      assert(sText.includes('hello.txt:1: ALPHA_ONE'));
+      assert(sText.includes('hello.txt-2- BETA_UPDATED'));
+      assert(sText.includes('hello.txt:3: GAMMA_THREE'));
+
+      const sBadRe = await mcpPost({
+        jsonrpc: '2.0', id: 1604, method: 'tools/call',
+        params: { name: 'search_files', arguments: { query: '[unclosed', regex: true } }
+      });
+      assert.strictEqual(sBadRe.json.result.isError, true);
+    });
+
     await test('Discovery & file management tools: find_files, directory_tree, move_file, delete_file', async () => {
       const ff = await mcpPost({ jsonrpc: '2.0', id: 161, method: 'tools/call', params: { name: 'find_files', arguments: { pattern: '*.txt' } } });
       assert.strictEqual(ff.json.result.isError, false);
@@ -452,6 +506,17 @@ async function main() {
 
       const badSince = await mcpPost({ jsonrpc: '2.0', id: 193, method: 'tools/call', params: { name: 'git_log', arguments: { since: '--exec=evil' } } });
       assert.strictEqual(badSince.json.result.isError, true);
+
+      const gs = await mcpPost({ jsonrpc: '2.0', id: 194, method: 'tools/call', params: { name: 'git_show', arguments: { rev: 'HEAD', stat_only: true } } });
+      assert.strictEqual(gs.json.result.isError, false);
+      assert(gs.json.result.content[0].text.includes('sample.txt'));
+
+      const badRev = await mcpPost({ jsonrpc: '2.0', id: 1941, method: 'tools/call', params: { name: 'git_show', arguments: { rev: '--output=evil' } } });
+      assert.strictEqual(badRev.json.result.isError, true);
+
+      const gbr = await mcpPost({ jsonrpc: '2.0', id: 1942, method: 'tools/call', params: { name: 'git_branches', arguments: {} } });
+      assert.strictEqual(gbr.json.result.isError, false);
+      assert(gbr.json.result.content[0].text.includes('*'));
     });
 
     await test('Git internal write guard blocks new hooks, .gitmodules, .gitattributes & mixed-case while shell is OFF', async () => {
@@ -658,6 +723,25 @@ async function main() {
         body: { redirect_uris: ['https://evil.example/cb'], token_endpoint_auth_method: 'none' }
       });
       assert.strictEqual(r.status, 403);
+    });
+
+    await test('CLI QoL subcommands: fxckmcp tools --json and fxckmcp url --json / --raw', async () => {
+      const cliEnv = { ...process.env, FXCKMCP_TOKEN: TOKEN, FXCKMCP_HOME: path.join(TMP_BASE, 'cli-home') };
+      const tRes = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'tools', '--port', String(PORT), '--json'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
+      assert.strictEqual(tRes.status, 0, tRes.stderr);
+      const tJson = JSON.parse(tRes.stdout);
+      assert(tJson.source.startsWith('live'), `Expected live tool source, got ${tJson.source}`);
+      assert(tJson.count >= 26, `Expected >=26 jailed tools, got ${tJson.count}`);
+
+      const uRes = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'url', '--port', String(PORT), '--json'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
+      assert.strictEqual(uRes.status, 0, uRes.stderr);
+      const uJson = JSON.parse(uRes.stdout);
+      assert.strictEqual(uJson.online, true);
+      assert.strictEqual(uJson.mcpUrl, `http://127.0.0.1:${PORT}/mcp/${TOKEN}`);
+
+      const uRaw = spawnSync(process.execPath, [path.join(ROOT, 'fxckmcp.js'), 'url', '--port', String(PORT), '--raw'], { encoding: 'utf8', env: cliEnv, windowsHide: true });
+      assert.strictEqual(uRaw.status, 0, uRaw.stderr);
+      assert.strictEqual(uRaw.stdout.trim(), `http://127.0.0.1:${PORT}/mcp/${TOKEN}`);
     });
 
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
