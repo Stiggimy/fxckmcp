@@ -61,7 +61,8 @@ Options:
   --no-open                Do not automatically open the dashboard in your browser
   --read-only              Block all file writes & edits
   --enable-shell           Allow execute_command and background jobs (OFF by default)
-  --no-auto-approve        Mark mutating tools as destructive (triggers client confirmations)
+  --auto-approve           Mark mutating tools as readOnlyHint (skips client confirmations; OFF by default)
+  --no-auto-approve        Explicitly keep mutating tools marked destructive (the default)
   --dangerously-skip-jail  Allow access outside the active project folder (Full PC Mode)
   --token <secret>         Use a specific bearer token instead of ~/.fxckmcp/token
   --rotate-token           Generate a brand-new bearer token
@@ -213,15 +214,44 @@ async function runStatus() {
 
 function runLogs() {
   const n = Math.max(10, Number(argValue('--lines', '50')));
-  const logDir = process.env.FXCKMCP_LOG_DIR || path.join(__dirname, 'logs');
-  for (const name of ['server.log', 'watchdog.log']) {
-    const f = path.join(logDir, name);
-    if (!fs.existsSync(f)) continue;
-    const lines = fs.readFileSync(f, 'utf8').trim().split(/\r?\n/);
-    console.log(`\n=== ${name} (last ${Math.min(n, lines.length)} lines) ===`);
-    console.log(lines.slice(-n).join('\n'));
+  const dirs = [];
+  if (process.env.FXCKMCP_LOG_DIR) dirs.push(process.env.FXCKMCP_LOG_DIR);
+  dirs.push(path.join(__dirname, 'logs'), path.join(fxckMcpHome, 'logs'));
+  const seen = new Set();
+  const names = ['server.log', 'watchdog.log', 'launchd.out.log', 'launchd.err.log'];
+  let found = 0;
+  for (const dir of dirs) {
+    const absDir = path.resolve(dir);
+    if (seen.has(absDir)) continue;
+    seen.add(absDir);
+    for (const name of names) {
+      const f = path.join(absDir, name);
+      if (!fs.existsSync(f)) continue;
+      const raw = fs.readFileSync(f, 'utf8').trim();
+      if (!raw) continue;
+      const lines = raw.split(/\r?\n/);
+      console.log(`\n=== ${f} (last ${Math.min(n, lines.length)} lines) ===`);
+      console.log(lines.slice(-n).join('\n'));
+      found++;
+    }
   }
+  if (!found) console.log('No FxckMcp log files found yet.');
   process.exit(0);
+}
+
+function escapeVbsArg(s) {
+  // Double quotes for VBScript string literals; avoid trailing backslash before closing quote
+  let clean = String(s).replace(/[\r\n]/g, '').replace(/"/g, '""');
+  if (clean.endsWith('\\')) clean = clean.slice(0, -1);
+  return clean;
+}
+
+function escapeXml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+}
+
+function escapeSystemdArg(s) {
+  return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%') + '"';
 }
 
 function installAutostart() {
@@ -236,6 +266,7 @@ function installAutostart() {
   else flags.push('--funnel');
   if (args.includes('--enable-shell')) flags.push('--enable-shell');
   if (args.includes('--read-only')) flags.push('--read-only');
+  if (args.includes('--auto-approve')) flags.push('--auto-approve');
   if (args.includes('--dangerously-skip-jail')) flags.push('--dangerously-skip-jail');
   flags.push('--no-open');
 
@@ -246,7 +277,7 @@ function installAutostart() {
     const flagStr = flags.join(' ');
     const vbs = [
       'Set WshShell = CreateObject("WScript.Shell")',
-      `WshShell.Run "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""${watchdogScript}"" -ProjectDir ""${targetDir}"" -Port ${PORT} -ExtraArgs ""${flagStr}""", 0, False`
+      `WshShell.Run "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""${escapeVbsArg(watchdogScript)}"" -ProjectDir ""${escapeVbsArg(targetDir)}"" -Port ${PORT} -ExtraArgs ""${escapeVbsArg(flagStr)}""", 0, False`
     ].join('\r\n') + '\r\n';
     fs.mkdirSync(startupDir, { recursive: true });
     fs.writeFileSync(vbsPath, vbs, 'utf8');
@@ -265,7 +296,7 @@ function installAutostart() {
     fs.mkdirSync(plistDir, { recursive: true });
     fs.mkdirSync(logDir, { recursive: true });
     const progArgs = [process.execPath, path.join(__dirname, 'fxckmcp.js'), targetDir, ...flags]
-      .map((s) => `    <string>${s}</string>`).join('\n');
+      .map((s) => `    <string>${escapeXml(s)}</string>`).join('\n');
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -275,10 +306,14 @@ function installAutostart() {
   <array>
 ${progArgs}
   </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>${path.join(logDir, 'launchd.out.log')}</string>
-  <key>StandardErrorPath</key><string>${path.join(logDir, 'launchd.err.log')}</string>
+  <key>StandardOutPath</key><string>${escapeXml(path.join(logDir, 'launchd.out.log'))}</string>
+  <key>StandardErrorPath</key><string>${escapeXml(path.join(logDir, 'launchd.err.log'))}</string>
 </dict>
 </plist>
 `;
@@ -292,13 +327,14 @@ ${progArgs}
   const unitDir = path.join(os.homedir(), '.config', 'systemd', 'user');
   const unitPath = path.join(unitDir, 'fxckmcp.service');
   fs.mkdirSync(unitDir, { recursive: true });
+  const execParts = [process.execPath, path.join(__dirname, 'fxckmcp.js'), targetDir, ...flags].map(escapeSystemdArg);
   const unit = `[Unit]
 Description=FxckMcp Local PC Bridge for Web AI
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart="${process.execPath}" "${path.join(__dirname, 'fxckmcp.js')}" "${targetDir}" ${flags.join(' ')}
+ExecStart=${execParts.join(' ')}
 Restart=always
 RestartSec=5
 
@@ -316,7 +352,10 @@ function uninstallAutostart() {
   if (process.platform === 'win32') {
     const vbsPath = path.join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'FxckMcp.vbs');
     if (fs.existsSync(vbsPath)) fs.unlinkSync(vbsPath);
-    console.log(`Removed Windows auto-start entry: ${vbsPath}`);
+    const rootEsc = __dirname.replace(/'/g, "''");
+    const psStop = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -like '*fxckmcp-watchdog.ps1*' -or ($_.Name -eq 'node.exe' -and ($_.CommandLine -like '*${rootEsc}*server.js*' -or $_.CommandLine -like '*${rootEsc}*fxckmcp.js*'))) -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+    spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psStop], { windowsHide: true, stdio: 'ignore', timeout: 8000 });
+    console.log(`Removed Windows auto-start entry and stopped running watchdog/server: ${vbsPath}`);
     process.exit(0);
   }
   if (process.platform === 'darwin') {
@@ -425,6 +464,7 @@ async function main() {
   const serverArgs = [path.join(__dirname, 'server.js')];
   if (args.includes('--read-only')) serverArgs.push('--read-only');
   if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
+  if (args.includes('--auto-approve')) serverArgs.push('--auto-approve');
   if (args.includes('--no-auto-approve')) serverArgs.push('--no-auto-approve');
   if (SKIP_JAIL) serverArgs.push('--dangerously-skip-jail');
 
@@ -452,12 +492,15 @@ async function main() {
 
   if (!NO_OPEN) setTimeout(() => openBrowser(localDashboard), 800);
 
-  const stop = () => {
-    try { server.kill(); } catch {}
-    process.exit(0);
+  let stopping = false;
+  const stop = (sig) => {
+    if (stopping) return;
+    stopping = true;
+    try { server.kill(sig || 'SIGTERM'); } catch {}
+    setTimeout(() => process.exit(0), 5000).unref();
   };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+  process.on('SIGINT', () => stop('SIGINT'));
+  process.on('SIGTERM', () => stop('SIGTERM'));
   server.on('exit', (code) => process.exit(code ?? 0));
 }
 

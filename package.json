@@ -6,6 +6,16 @@
   "bin": {
     "fxckmcp": "fxckmcp.js"
   },
+  "files": [
+    "fxckmcp.js",
+    "server.js",
+    "dashboard.js",
+    "scripts/",
+    "README.md",
+    "LICENSE",
+    "AGENTS.md",
+    "llms.txt"
+  ],
   "scripts": {
     "start": "node fxckmcp.js",
     "doctor": "node fxckmcp.js doctor",

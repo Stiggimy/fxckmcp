@@ -10,12 +10,26 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
+if [ "${NODE_MAJOR:-0}" -lt 18 ]; then
+  echo "Error: Node.js 18+ is required (found $(node -v)). Install from https://nodejs.org/" >&2
+  exit 1
+fi
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "Error: git is required. Install git and re-run this script." >&2
+  exit 1
+fi
+
 INSTALL_DIR="${FXCKMCP_INSTALL_DIR:-$HOME/.fxckmcp-app}"
 if [ -d "$INSTALL_DIR/.git" ]; then
   echo "Updating existing install in $INSTALL_DIR..."
   git -C "$INSTALL_DIR" pull --ff-only
+elif [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null || true)" ]; then
+  echo "Error: Target directory '$INSTALL_DIR' already exists and is not a git repository." >&2
+  echo "Move or remove it, or set FXCKMCP_INSTALL_DIR to an empty path, then retry." >&2
+  exit 1
 else
-  rm -rf "$INSTALL_DIR"
   git clone --depth 1 https://github.com/zackruce/fxckmcp.git "$INSTALL_DIR"
 fi
 

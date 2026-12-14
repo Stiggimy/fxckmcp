@@ -9,13 +9,34 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
-$installDir = Join-Path $env:USERPROFILE '.fxckmcp-app'
+$nodeMajor = [int](& node -p "process.versions.node.split('.')[0]")
+if ($LASTEXITCODE -ne 0 -or $nodeMajor -lt 18) {
+  Write-Error "Node.js 18+ is required. Download it from https://nodejs.org/"
+  exit 1
+}
+
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+  Write-Error "git is required. Download it from https://git-scm.com/ and re-run this script."
+  exit 1
+}
+
+$installDir = if ($env:FXCKMCP_INSTALL_DIR) { $env:FXCKMCP_INSTALL_DIR } else { Join-Path $env:USERPROFILE '.fxckmcp-app' }
 if (Test-Path (Join-Path $installDir '.git')) {
   Write-Host "Updating existing install in $installDir..."
-  git -C $installDir pull --ff-only
+  & git -C $installDir pull --ff-only
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "git pull failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+  }
+} elseif ((Test-Path $installDir) -and (@(Get-ChildItem -Force -Path $installDir).Count -gt 0)) {
+  Write-Error "Target directory '$installDir' already exists and is not a git repository. Move or remove it, or set FXCKMCP_INSTALL_DIR to an empty path."
+  exit 1
 } else {
-  if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
-  git clone --depth 1 https://github.com/zackruce/fxckmcp.git $installDir
+  & git clone --depth 1 https://github.com/zackruce/fxckmcp.git $installDir
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "git clone failed with exit code $LASTEXITCODE"
+    exit $LASTEXITCODE
+  }
 }
 
 Write-Host "`nFxckMcp installed to: $installDir" -ForegroundColor Green

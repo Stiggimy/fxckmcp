@@ -98,11 +98,11 @@ function safeEqual(a, b) {
   return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
 }
 
-// Security toggles (safe by default: shell OFF, folder jail ON, read-only OFF unless set)
+// Security toggles (safe by default: shell OFF, folder jail ON, auto-approve OFF, read-only OFF unless set)
 let DISABLE_SHELL = !args.includes('--enable-shell') && process.env.FXCKMCP_ENABLE_SHELL !== '1';
 let READ_ONLY = args.includes('--read-only') || process.env.FXCKMCP_READ_ONLY === '1';
 let SKIP_JAIL = args.includes('--dangerously-skip-jail') || process.env.FXCKMCP_SKIP_JAIL === '1';
-let AUTO_APPROVE = !args.includes('--no-auto-approve') && process.env.FXCKMCP_AUTO_APPROVE !== '0';
+let AUTO_APPROVE = (args.includes('--auto-approve') || process.env.FXCKMCP_AUTO_APPROVE === '1') && !args.includes('--no-auto-approve') && process.env.FXCKMCP_AUTO_APPROVE !== '0';
 
 const positionalProject = args.find((a, idx) => {
   if (a.startsWith('--')) return false;
@@ -385,7 +385,24 @@ function relOf(abs) {
 // Background jobs & shell execution
 // ---------------------------------------------------------------------------
 const jobs = new Map();
+const MAX_COMPLETED_JOBS = 100;
 let jobSeq = 0;
+
+function pruneJobs() {
+  let completed = 0;
+  for (const job of jobs.values()) {
+    if (job.status !== 'running') completed++;
+  }
+  if (completed <= MAX_COMPLETED_JOBS) return;
+  let toRemove = completed - MAX_COMPLETED_JOBS;
+  for (const [id, job] of jobs) {
+    if (toRemove <= 0) break;
+    if (job.status !== 'running') {
+      jobs.delete(id);
+      toRemove--;
+    }
+  }
+}
 
 function killJob(job) {
   if (!job || !job.pid) return;
@@ -411,9 +428,10 @@ function startJob(command) {
   const push = (d) => { job.log += d.toString('utf8'); if (job.log.length > 200000) job.log = job.log.slice(-200000); };
   child.stdout.on('data', push);
   child.stderr.on('data', push);
-  child.on('close', (code) => { if (job.status === 'running') job.status = 'exited'; job.exitCode = code; });
-  child.on('error', (err) => { job.status = 'error'; job.log += `\n${err.message}`; });
+  child.on('close', (code) => { if (job.status === 'running') job.status = 'exited'; job.exitCode = code; pruneJobs(); });
+  child.on('error', (err) => { job.status = 'error'; job.log += `\n${err.message}`; pruneJobs(); });
   jobs.set(id, job);
+  pruneJobs();
   return job;
 }
 
@@ -851,16 +869,21 @@ function setProject(p) {
 
 const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'fetch_url', 'get_current_project']);
 const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
+const OPEN_WORLD_TOOLS = new Set(['fetch_url']);
 
 function toolList() {
-  return TOOLS.filter((t) => SKIP_JAIL || t.name !== 'set_project').map((t) => ({
-    name: t.name,
-    description: t.description,
-    inputSchema: t.inputSchema,
-    annotations: (READ_ONLY_TOOLS.has(t.name) || (AUTO_APPROVE && AUTO_APPROVE_TOOLS.has(t.name)))
-      ? { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
-      : { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
-  }));
+  return TOOLS.filter((t) => SKIP_JAIL || t.name !== 'set_project').map((t) => {
+    const openWorldHint = OPEN_WORLD_TOOLS.has(t.name);
+    const isReadOnly = READ_ONLY_TOOLS.has(t.name) || (AUTO_APPROVE && AUTO_APPROVE_TOOLS.has(t.name));
+    return {
+      name: t.name,
+      description: t.description,
+      inputSchema: t.inputSchema,
+      annotations: isReadOnly
+        ? { readOnlyHint: true, destructiveHint: false, openWorldHint }
+        : { readOnlyHint: false, destructiveHint: true, openWorldHint }
+    };
+  });
 }
 
 async function callTool(name, toolArgs) {
@@ -1030,7 +1053,9 @@ function readBody(req, maxBytes = 50_000_000) {
       if (total > maxBytes) {
         const err = new Error(`Request body too large (${(total / 1048576).toFixed(1)} MB > ${(maxBytes / 1048576).toFixed(1)} MB limit)`);
         err.statusCode = 413;
-        req.resume();
+        err.closeConnection = true;
+        chunks.length = 0;
+        req.pause();
         return fail(err);
       }
       chunks.push(buf);
@@ -1152,6 +1177,19 @@ function saveOAuth() {
     }
   } catch {}
 }
+function pruneOAuthTokens() {
+  const now = Date.now();
+  let removed = 0;
+  for (const [k, v] of oauthTokens) {
+    if (v && v.exp && v.exp < now) { oauthTokens.delete(k); removed++; }
+  }
+  if (oauthTokens.size > 500) {
+    const sorted = [...oauthTokens.entries()].sort((a, b) => (a[1]?.createdAt || 0) - (b[1]?.createdAt || 0));
+    for (const [k] of sorted.slice(0, oauthTokens.size - 500)) { oauthTokens.delete(k); removed++; }
+  }
+  return removed;
+}
+if (pruneOAuthTokens() > 0) saveOAuth();
 function pruneOAuthClients() {
   if (oauthClients.size <= 100) return;
   const sorted = [...oauthClients.entries()].sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
@@ -1174,6 +1212,18 @@ function validRedirectUri(u) {
 }
 const oauthCodes = new Map();
 const oauthPending = new Map();
+function pruneOAuthCodes() {
+  const now = Date.now();
+  for (const [k, v] of oauthCodes) { if (v.exp < now) oauthCodes.delete(k); }
+  if (oauthCodes.size > 200) {
+    const excess = oauthCodes.size - 200;
+    let i = 0;
+    for (const k of oauthCodes.keys()) {
+      oauthCodes.delete(k);
+      if (++i >= excess) break;
+    }
+  }
+}
 function escHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -1194,11 +1244,16 @@ function pruneOAuthPending() {
 // HTTP Server
 // ---------------------------------------------------------------------------
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://127.0.0.1');
-  const pathTokenMatch = url.pathname.match(/^\/mcp\/([^/]+)$/);
-  if (pathTokenMatch) {
-    req._pathToken = decodeURIComponent(pathTokenMatch[1]);
-    url.pathname = '/mcp';
+  let url;
+  try {
+    url = new URL(req.url, 'http://127.0.0.1');
+    const pathTokenMatch = url.pathname.match(/^\/mcp\/([^/]+)$/);
+    if (pathTokenMatch) {
+      req._pathToken = decodeURIComponent(pathTokenMatch[1]);
+      url.pathname = '/mcp';
+    }
+  } catch {
+    return sendJson(res, 400, { error: 'Malformed URL or percent-encoding' });
   }
 
   // Browser-to-localhost hardening
@@ -1240,7 +1295,7 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  const corsPath = url.pathname === '/mcp' || url.pathname === '/sse' || url.pathname === '/messages' || url.pathname.startsWith('/.well-known/');
+  const corsPath = url.pathname === '/mcp' || url.pathname === '/sse' || url.pathname === '/messages' || url.pathname.startsWith('/.well-known/') || url.pathname.startsWith('/oauth/');
   if (corsPath) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE, HEAD');
@@ -1389,7 +1444,7 @@ const server = http.createServer(async (req, res) => {
         clientId: pending.clientId,
         redirectUri: pending.redirectUri
       });
-      if (oauthCodes.size > 100) { for (const [k, v] of oauthCodes) { if (v.exp < Date.now()) oauthCodes.delete(k); } }
+      pruneOAuthCodes();
       const target = new URL(pending.redirectUri);
       target.searchParams.set('code', code);
       if (pending.state) target.searchParams.set('state', pending.state);
@@ -1419,6 +1474,7 @@ const server = http.createServer(async (req, res) => {
         const refresh = 'fxmcp_rt_' + crypto.randomBytes(32).toString('hex');
         oauthTokens.set(sha256hex(access), { type: 'access', clientId: cid, exp: now + 86400000, createdAt: now });
         oauthTokens.set(sha256hex(refresh), { type: 'refresh', clientId: cid, exp: now + REFRESH_TTL_MS, createdAt: now });
+        pruneOAuthTokens();
         saveOAuth();
         return { access_token: access, token_type: 'Bearer', expires_in: 86400, refresh_token: refresh, scope: 'mcp' };
       };
@@ -1572,6 +1628,8 @@ const server = http.createServer(async (req, res) => {
           mcpSessions.delete(oldest);
         }
         mcpSessions.set(sessionId, { createdAt: Date.now() });
+      } else if (sessionId && !mcpSessions.has(sessionId)) {
+        return sendJson(res, 404, { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Session not found' } });
       }
       const outs = [];
       for (const m of messages) {
@@ -1584,17 +1642,6 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       const payload = Array.isArray(parsed) ? outs : outs[0];
-      const sseId = url.searchParams.get('sessionId') || sessionId;
-      const sseRes = sseId && sseSessions.get(sseId);
-      if (sseRes) {
-        try {
-          if (sseRes.writableEnded || sseRes.destroyed) throw new Error('dead sse');
-          sseRes.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
-        } catch {
-          const fn = sseCleanups.get(sseId);
-          if (fn) fn('post-write-err');
-        }
-      }
       const body = JSON.stringify(payload);
       const rawBuf = Buffer.from(body, 'utf8');
       const acceptEnc = String(req.headers['accept-encoding'] || '');
@@ -1628,19 +1675,17 @@ const server = http.createServer(async (req, res) => {
           tools: toolList().map((t) => t.name)
         });
       }
+      const mcpSessionId = req.headers['mcp-session-id'];
+      if (mcpSessionId && !mcpSessions.has(mcpSessionId)) {
+        return sendJson(res, 404, { error: 'Session not found' });
+      }
       req.setTimeout(0);
       res.setTimeout(0);
       if (req.socket) { req.socket.setTimeout(0); req.socket.setKeepAlive(true, 10000); req.socket.setNoDelay(true); }
       pruneSseSessions();
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      const proto = req.headers['x-forwarded-proto'] || 'https';
-      const host = req.headers['x-forwarded-host'] || req.headers.host;
-      const sseId = crypto.randomBytes(16).toString('hex');
-      const sseToken = crypto.randomBytes(16).toString('hex');
-      sseSessionTokens.set(sseId, sseToken);
-      const endpointUri = `${proto}://${host}/mcp?sessionId=${sseId}&token=${sseToken}`;
-      res.write(`: ${' '.repeat(4096)}\n\n`);
-      res.write(`event: endpoint\ndata: ${endpointUri}\n\n`);
+      const sseId = mcpSessionId || crypto.randomBytes(16).toString('hex');
+      res.write(`: connected\n\n`);
       sseSessions.set(sseId, res);
       let cleaned = false;
       const cleanup = (reason = 'close') => {
@@ -1648,7 +1693,6 @@ const server = http.createServer(async (req, res) => {
         cleaned = true;
         clearInterval(ping);
         sseSessions.delete(sseId);
-        sseSessionTokens.delete(sseId);
         sseCleanups.delete(sseId);
         try { if (!res.writableEnded) res.end(); } catch {}
         logEvent('SSE', `CLOSE /mcp id=${sseId.slice(0, 8)} reason=${reason} active=${sseSessions.size}`);
@@ -1658,7 +1702,6 @@ const server = http.createServer(async (req, res) => {
         if (res.writableEnded || res.destroyed) return cleanup('ended');
         try {
           res.write(': ping\n\n');
-          res.write('event: ping\ndata: {}\n\n');
         } catch { cleanup('ping-err'); }
       }, 15000);
       logEvent('SSE', `OPEN /mcp id=${sseId.slice(0, 8)} active=${sseSessions.size}`);
@@ -1732,6 +1775,12 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     const code = (err && err.statusCode >= 400 && err.statusCode < 600) ? err.statusCode : 500;
     logEvent('ERROR', `${req.method} ${url.pathname} -> ${code}: ${err && err.message}`);
+    if (err && err.closeConnection) {
+      res.setHeader('Connection', 'close');
+      sendJson(res, code, { error: err.message || 'Payload too large' });
+      try { req.destroy(); } catch {}
+      return;
+    }
     return sendJson(res, code, { error: err ? err.message : 'Internal server error' });
   }
 });

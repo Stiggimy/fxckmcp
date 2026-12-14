@@ -194,6 +194,8 @@ async function main() {
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
+  serverProc.stdout.resume();
+  serverProc.stderr.resume();
 
   let adminSecret = '';
   const bench = {
@@ -285,13 +287,87 @@ async function main() {
 
       const del = await req('DELETE', '/mcp', { headers: { Authorization: `Bearer ${TOKEN}`, 'Mcp-Session-Id': sid } });
       assert.strictEqual(del.status, 200);
+
+      // Deleted or unknown Mcp-Session-Id must return 404 on POST /mcp and GET /mcp SSE
+      const postDead = await mcpPost({ jsonrpc: '2.0', id: 5, method: 'ping' }, { 'Mcp-Session-Id': sid });
+      assert.strictEqual(postDead.status, 404);
+      const getDead = await req('GET', '/mcp', { headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'text/event-stream', 'Mcp-Session-Id': sid } });
+      assert.strictEqual(getDead.status, 404);
+
+      // Malformed percent-encoding in /mcp/<token> must return 400, not crash/hang
+      const badPct = await req('GET', '/mcp/%ZZ');
+      assert.strictEqual(badPct.status, 400);
     });
 
-    await test('Folder jail blocks path traversal, absolute escape, and null bytes', async () => {
+    await test('Tool annotations: AUTO_APPROVE defaults OFF and fetch_url has openWorldHint: true', async () => {
+      const list1 = await mcpPost({ jsonrpc: '2.0', id: 301, method: 'tools/list' });
+      const byName1 = new Map(list1.json.result.tools.map((t) => [t.name, t]));
+      assert.strictEqual(byName1.get('write_file').annotations.destructiveHint, true);
+      assert.strictEqual(byName1.get('write_file').annotations.readOnlyHint, false);
+      assert.strictEqual(byName1.get('execute_command').annotations.destructiveHint, true);
+      assert.strictEqual(byName1.get('fetch_url').annotations.openWorldHint, true);
+      assert.strictEqual(byName1.get('read_file').annotations.readOnlyHint, true);
+      assert.strictEqual(byName1.get('read_file').annotations.openWorldHint, false);
+
+      // Even when autoApprove is toggled ON, fetch_url keeps openWorldHint: true
+      const setOn = await req('POST', '/api/settings', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { autoApprove: true } });
+      assert.strictEqual(setOn.status, 200);
+      const list2 = await mcpPost({ jsonrpc: '2.0', id: 302, method: 'tools/list' });
+      const byName2 = new Map(list2.json.result.tools.map((t) => [t.name, t]));
+      assert.strictEqual(byName2.get('write_file').annotations.readOnlyHint, true);
+      assert.strictEqual(byName2.get('fetch_url').annotations.openWorldHint, true);
+
+      // Restore default autoApprove: false
+      await req('POST', '/api/settings', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { autoApprove: false } });
+    });
+
+    await test('CORS preflight headers on /oauth/register and /oauth/token', async () => {
+      for (const p of ['/oauth/register', '/oauth/token']) {
+        const r = await req('OPTIONS', p);
+        assert.strictEqual(r.status, 204);
+        assert.strictEqual(r.headers['access-control-allow-origin'], '*');
+      }
+    });
+
+    await test('Folder jail blocks path traversal, absolute escape, null bytes, and symlinks', async () => {
       for (const badPath of ['../outside-secret.txt', OUTSIDE_FILE, 'sample.txt\0.jpg']) {
         const r = await mcpPost({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'read_file', arguments: { path: badPath } } });
         assert.strictEqual(r.json.result.isError, true, `Expected jail error for ${badPath}`);
       }
+      const symPath = path.join(PROJECT_DIR, 'escape-link.txt');
+      let symCreated = false;
+      try {
+        fs.symlinkSync(OUTSIDE_FILE, symPath);
+        symCreated = true;
+      } catch (e) {
+        if (e.code !== 'EPERM' && e.code !== 'EACCES') throw e;
+      }
+      if (symCreated) {
+        try {
+          const r = await mcpPost({ jsonrpc: '2.0', id: 101, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'escape-link.txt' } } });
+          assert.strictEqual(r.json.result.isError, true, 'Expected symlink escape to be blocked');
+        } finally {
+          try { fs.unlinkSync(symPath); } catch {}
+        }
+      }
+    });
+
+    await test('Batch file & project tools: write_files, read_files, get_current_project', async () => {
+      const wf = await mcpPost({
+        jsonrpc: '2.0', id: 102, method: 'tools/call',
+        params: { name: 'write_files', arguments: { files: [{ path: 'batch/a.txt', content: 'AAA\n' }, { path: 'batch/b.txt', content: 'BBB\n' }] } }
+      });
+      assert.strictEqual(wf.json.result.isError, false);
+      const rf = await mcpPost({
+        jsonrpc: '2.0', id: 103, method: 'tools/call',
+        params: { name: 'read_files', arguments: { paths: ['batch/a.txt', 'batch/b.txt'] } }
+      });
+      assert.strictEqual(rf.json.result.isError, false);
+      assert(rf.json.result.content[0].text.includes('AAA'));
+      assert(rf.json.result.content[0].text.includes('BBB'));
+      const gp = await mcpPost({ jsonrpc: '2.0', id: 104, method: 'tools/call', params: { name: 'get_current_project', arguments: {} } });
+      assert.strictEqual(gp.json.result.isError, false);
+      assert(gp.json.result.content[0].text.includes(PROJECT_DIR));
     });
 
     await test('File tools: write_file, read_file slicing, edit_file, search_files, list_directory, get_file_info', async () => {
@@ -392,6 +468,18 @@ async function main() {
 
       const stop = await mcpPost({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'stop_job', arguments: { id: jobId } } });
       assert(stop.json.result.content[0].text.includes(`Stopped ${jobId}`));
+
+      const lj = await mcpPost({ jsonrpc: '2.0', id: 261, method: 'tools/call', params: { name: 'list_jobs', arguments: {} } });
+      assert.strictEqual(lj.json.result.isError, false);
+      assert(lj.json.result.content[0].text.includes(jobId));
+
+      // Verify set_project works when Full PC preset is active, then restore coding preset
+      const subDir = path.join(PROJECT_DIR, 'batch');
+      await req('POST', '/api/preset', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { preset: 'fullpc' } });
+      const sp = await mcpPost({ jsonrpc: '2.0', id: 262, method: 'tools/call', params: { name: 'set_project', arguments: { path: subDir } } });
+      assert.strictEqual(sp.json.result.isError, false);
+      await mcpPost({ jsonrpc: '2.0', id: 263, method: 'tools/call', params: { name: 'set_project', arguments: { path: PROJECT_DIR } } });
+      await req('POST', '/api/preset', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { preset: 'coding' } });
     });
 
     await test('Gzip compression reduces large payload size and records telemetry', async () => {
@@ -405,6 +493,10 @@ async function main() {
       bench.gzipRawBytes = r.rawBytes;
       bench.gzipWireBytes = r.wireBytes;
       bench.gzipSavingsPct = Math.round(((r.rawBytes - r.wireBytes) / r.rawBytes) * 100);
+
+      const dash = await req('GET', '/api/dashboard', { headers: { 'x-fxckmcp-admin': adminSecret } });
+      assert.strictEqual(dash.status, 200);
+      assert(dash.json.metrics.gzipResponses > 0, 'Expected gzipResponses > 0 in dashboard telemetry');
     });
 
     await test('Legacy SSE transport (/sse + /messages) delivers JSON-RPC responses', async () => {
@@ -525,7 +617,7 @@ async function main() {
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
       const sseClients = [];
       for (let i = 0; i < bench.sseStreams; i++) {
-        const s = await openSse('/mcp');
+        const s = await openSse('/sse');
         assert.strictEqual(s.status, 200);
         await s.waitForEvent('endpoint');
         sseClients.push(s);
