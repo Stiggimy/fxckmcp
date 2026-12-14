@@ -2,6 +2,7 @@
 /*
  * FxckMcp — Embedded Dark-Mode Web Dashboard
  * Zero dependencies. Served only on loopback (127.0.0.1 / localhost).
+ * Strict nonce-based CSP, zero inline event handlers, masked bearer token, ARIA accessible.
  */
 
 const DASHBOARD_HTML = `<!DOCTYPE html>
@@ -10,7 +11,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>FxckMcp — Local PC Bridge for Web AI</title>
-<style>
+<style nonce="__FXCKMCP_NONCE__">
   :root {
     --bg: #090b10;
     --surface: #111520;
@@ -52,6 +53,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     box-shadow: 0 0 24px rgba(124,92,255,0.35);
   }
   .brand h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
+  .brand .ver { font-size: 12px; font-weight: 500; color: var(--muted); }
   .brand .sub { font-size: 12.5px; color: var(--muted); }
   .status-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pill {
@@ -63,8 +65,9 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   .dot.warn { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
   .dot.danger { background: var(--red); box-shadow: 0 0 8px var(--red); }
   .grid-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-bottom: 18px; }
+  .grid-2.mb-0 { margin-bottom: 0; }
   .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
   @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } .grid-4 { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 600px) { .grid-3 { grid-template-columns: 1fr; } }
   .card {
@@ -75,6 +78,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     margin-bottom: 14px;
   }
+  .card-head.compact { margin-bottom: 8px; }
   .card-head h2 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
   .badge {
     font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px;
@@ -99,6 +103,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     display: inline-flex; align-items: center; gap: 6px;
   }
   button:hover { border-color: var(--accent); background: #1d2336; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
   button.primary {
     background: linear-gradient(135deg, var(--accent), #5b3df5);
     border-color: transparent; color: #fff;
@@ -115,21 +120,28 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   .tab.active {
     background: rgba(124,92,255,0.16); color: var(--text); border-color: rgba(124,92,255,0.45);
   }
+  .tab-panel[hidden] { display: none; }
   .steps { margin: 0; padding-left: 18px; font-size: 13px; color: #cbd5e1; }
   .steps li { margin-bottom: 6px; }
   .steps code {
     font-family: var(--mono); font-size: 12px; background: var(--bg);
     padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border); color: var(--accent-2);
   }
+  .warn-banner {
+    margin-bottom: 10px; padding: 8px 12px; border-radius: 8px; font-size: 12.5px;
+    background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.45); color: #fde68a;
+  }
+  .warn-banner[hidden] { display: none; }
   .tunnel-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
   .tunnel-btn { flex: 1; min-width: 140px; justify-content: center; }
   .tunnel-btn.active { border-color: var(--accent-2); background: rgba(34,211,238,0.12); color: #a5f3fc; }
   .hint { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .hint.m0 { margin: 0; }
   .err-banner {
     margin-top: 10px; padding: 8px 12px; border-radius: 8px; font-size: 12.5px;
     background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.4); color: #fecaca;
-    display: none;
   }
+  .err-banner[hidden] { display: none; }
   .preset {
     text-align: left; padding: 12px; border-radius: 10px; border: 1px solid var(--border);
     background: var(--bg); display: flex; flex-direction: column; gap: 4px; width: 100%;
@@ -151,7 +163,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   }
   .stat-label { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
   .stat-val { font-size: 20px; font-weight: 800; margin-top: 2px; font-family: var(--mono); }
+  .stat-val.sm { font-size: 15px; }
   .stat-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  .folder-section { margin-top: 16px; }
+  .field-label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
   .folder-row { display: flex; gap: 8px; margin-bottom: 10px; }
   .folder-row input {
     flex: 1; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
@@ -161,8 +176,13 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   .chip {
     font-family: var(--mono); font-size: 11.5px; padding: 4px 9px; border-radius: 999px;
     background: var(--bg); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+    font-weight: 500;
   }
   .chip:hover { color: var(--text); border-color: var(--accent); }
+  .table-box {
+    max-height: 240px; overflow: auto; border: 1px solid var(--border);
+    border-radius: 10px; background: var(--bg);
+  }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
   th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -170,6 +190,19 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
   .ok-tag { color: var(--green); font-weight: 700; }
   .err-tag { color: var(--red); font-weight: 700; }
   .empty { color: var(--muted); font-size: 12.5px; padding: 14px 4px; text-align: center; }
+  .jobs-box {
+    border: 1px solid var(--border); border-radius: 10px; background: var(--bg);
+    padding: 10px; min-height: 92px; margin-bottom: 12px;
+  }
+  .job-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--border);
+  }
+  .job-meta {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono); font-size: 12px;
+  }
+  .sub-note { font-size: 12.5px; color: var(--muted); }
   .cmd-box {
     display: flex; align-items: center; gap: 8px; background: var(--bg);
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-top: 8px;
@@ -182,6 +215,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     box-shadow: 0 12px 32px rgba(0,0,0,0.45); opacity: 0; pointer-events: none;
     transition: opacity 0.2s ease;
   }
+  .toast.error { border-color: var(--red); background: #261419; color: #fecaca; }
   .toast.show { opacity: 1; }
 </style>
 </head>
@@ -189,10 +223,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
 <div class="wrap">
   <header>
     <div class="brand">
-      <div class="logo">FX</div>
+      <div class="logo" aria-hidden="true">FX</div>
       <div>
-        <h1>FxckMcp <span id="ver" style="font-size:12px;font-weight:500;color:var(--muted)">v1.0.0</span></h1>
-        <div class="sub">Zero-friction local PC bridge for Claude Web, ChatGPT &amp; Gemini Web</div>
+        <h1>FxckMcp <span id="ver" class="ver">v1.0.0</span></h1>
+        <div class="sub">Zero-friction local PC bridge for Claude Web, ChatGPT &amp; MCP Clients</div>
       </div>
     </div>
     <div class="status-pills">
@@ -211,14 +245,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
       <div class="url-box">
         <code id="mcpUrl">Waiting for tunnel URL...</code>
-        <button class="primary" onclick="copyText('mcpUrl', this)">Copy MCP URL</button>
+        <button type="button" id="btnRevealUrl" aria-pressed="false">Reveal</button>
+        <button type="button" class="primary" id="btnCopyMcp">Copy MCP URL</button>
       </div>
-      <div class="tabs" role="tablist">
-        <button class="tab active" onclick="selectTab('claude', this)">Claude Web</button>
-        <button class="tab" onclick="selectTab('chatgpt', this)">ChatGPT</button>
-        <button class="tab" onclick="selectTab('gemini', this)">Gemini Web</button>
+      <div class="tabs" role="tablist" aria-label="AI client setup instructions">
+        <button type="button" class="tab active" role="tab" id="tabBtn-claude" aria-selected="true" aria-controls="tab-claude" data-tab="claude">Claude Web</button>
+        <button type="button" class="tab" role="tab" id="tabBtn-chatgpt" aria-selected="false" aria-controls="tab-chatgpt" data-tab="chatgpt">ChatGPT</button>
+        <button type="button" class="tab" role="tab" id="tabBtn-gemini" aria-selected="false" aria-controls="tab-gemini" data-tab="gemini">Gemini / CLI</button>
       </div>
-      <div id="tab-claude">
+      <div id="tab-claude" class="tab-panel" role="tabpanel" aria-labelledby="tabBtn-claude">
+        <div class="warn-banner" id="warn-claude" hidden>
+          <strong>Localhost Only mode is active:</strong> Cloud web apps like Claude Web cannot reach <code>127.0.0.1</code>. Switch to <strong>Tailscale Funnel</strong> or <strong>Cloudflare Quick</strong> below to expose a public HTTPS URL.
+        </div>
         <ol class="steps">
           <li>Open <strong>claude.ai</strong> &rarr; <strong>Settings</strong> &rarr; <strong>Connectors</strong> &rarr; <strong>Add custom connector</strong>.</li>
           <li>Name it <code>FxckMcp</code> and paste the <strong>MCP URL</strong> above.</li>
@@ -226,31 +264,34 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
           <li>Start a chat and ask: <em>"List the files in my current project folder."</em></li>
         </ol>
       </div>
-      <div id="tab-chatgpt" style="display:none">
+      <div id="tab-chatgpt" class="tab-panel" role="tabpanel" aria-labelledby="tabBtn-chatgpt" hidden>
+        <div class="warn-banner" id="warn-chatgpt" hidden>
+          <strong>Localhost Only mode is active:</strong> ChatGPT in the browser cannot reach <code>127.0.0.1</code>. Switch to <strong>Tailscale Funnel</strong> or <strong>Cloudflare Quick</strong> below for remote access.
+        </div>
         <ol class="steps">
           <li>Open <strong>chatgpt.com</strong> &rarr; <strong>Settings</strong> &rarr; <strong>Connectors</strong> (enable <strong>Developer Mode</strong> if prompted).</li>
           <li>Click <strong>Create</strong> / <strong>Add MCP Server</strong>, name it <code>FxckMcp</code>, and paste the <strong>MCP URL</strong> above.</li>
-          <li>Select <strong>No Auth</strong> (or OAuth auto-discovery — FxckMcp supports OAuth 2.1 + PKCE automatically).</li>
+          <li>Select <strong>No Auth</strong> (token is in the URL) or OAuth 2.1 + PKCE with owner token approval.</li>
           <li>Enable the connector in a new chat and ask ChatGPT to inspect your folder.</li>
         </ol>
       </div>
-      <div id="tab-gemini" style="display:none">
+      <div id="tab-gemini" class="tab-panel" role="tabpanel" aria-labelledby="tabBtn-gemini" hidden>
         <ol class="steps">
-          <li>Open your Gemini Web / MCP connector settings and click <strong>Add MCP Server</strong>.</li>
-          <li>Paste the <strong>MCP URL</strong> above (Streamable HTTP <code>/mcp</code> + gzip + 55s timeout tuned for Gemini).</li>
-          <li>Keep <strong>Auto-Approve Hints</strong> enabled below so Gemini does not stall on repetitive confirmation popups.</li>
+          <li>For <strong>Gemini CLI</strong>, add FxckMcp to <code>~/.gemini/settings.json</code> under <code>mcpServers</code> using Streamable HTTP (<code>httpUrl</code>) with the <strong>MCP URL</strong> above (works with Localhost Only or a tunnel).</li>
+          <li>For <strong>Gemini Web / Vertex / custom MCP hosts</strong>, register the public tunnel URL above as a Streamable HTTP (<code>/mcp</code>) server with gzip enabled.</li>
+          <li>Keep <strong>Auto-Approve Hints</strong> enabled below if your client supports read-only tool annotations.</li>
           <li>Verify with: <em>"Check git status and summarize recent changes."</em></li>
         </ol>
       </div>
       <div class="tunnel-row">
-        <button class="tunnel-btn" id="tun-funnel" onclick="setTunnel('funnel')">Tailscale Funnel (Permanent URL)</button>
-        <button class="tunnel-btn" id="tun-cloudflare" onclick="setTunnel('cloudflare')">Cloudflare Quick (Temp URL)</button>
-        <button class="tunnel-btn" id="tun-none" onclick="setTunnel('none')">Localhost Only</button>
+        <button type="button" class="tunnel-btn" id="tun-funnel" data-tunnel="funnel">Tailscale Funnel (Permanent URL)</button>
+        <button type="button" class="tunnel-btn" id="tun-cloudflare" data-tunnel="cloudflare">Cloudflare Quick (Temp URL)</button>
+        <button type="button" class="tunnel-btn" id="tun-none" data-tunnel="none">Localhost Only</button>
       </div>
       <div class="hint" id="tunnelHint">
         Tip: <strong>Tailscale Funnel</strong> gives you one permanent URL forever across reboots. <strong>Cloudflare Quick</strong> needs no account, but changes URL on every restart.
       </div>
-      <div class="err-banner" id="tunnelErr"></div>
+      <div class="err-banner" id="tunnelErr" role="alert" hidden></div>
     </div>
 
     <div class="card">
@@ -259,33 +300,34 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         <span class="badge green" id="secBadge">Folder Jailed</span>
       </div>
       <div class="grid-3">
-        <button class="preset" id="pre-readonly" onclick="applyPreset('readonly')">
+        <button type="button" class="preset" id="pre-readonly" data-preset="readonly">
           <span class="p-title">Safe Read-Only</span>
           <span class="p-desc">Browse &amp; search only. Zero file writes, zero shell commands.</span>
         </button>
-        <button class="preset" id="pre-coding" onclick="applyPreset('coding')">
+        <button type="button" class="preset" id="pre-coding" data-preset="coding">
           <span class="p-title">Jailed Coding</span>
           <span class="p-desc">Edit files &amp; run tests strictly inside the active project folder.</span>
         </button>
-        <button class="preset" id="pre-fullpc" onclick="applyPreset('fullpc')">
+        <button type="button" class="preset" id="pre-fullpc" data-preset="fullpc">
           <span class="p-title">Full PC Mode</span>
           <span class="p-desc">Unrestricted paths + shell access across your machine.</span>
         </button>
       </div>
       <div class="toggles">
-        <label class="toggle"><span>Read-Only Mode</span><input type="checkbox" id="tog-readonly" onchange="saveSetting('readOnly', this.checked)"></label>
-        <label class="toggle"><span>Enable Shell</span><input type="checkbox" id="tog-shell" onchange="saveSetting('disableShell', !this.checked)"></label>
-        <label class="toggle"><span>Disable Folder Jail</span><input type="checkbox" id="tog-jail" onchange="toggleJail(this.checked)"></label>
-        <label class="toggle"><span>Auto-Approve Hints</span><input type="checkbox" id="tog-auto" onchange="saveSetting('autoApprove', this.checked)"></label>
+        <label class="toggle"><span>Read-Only Mode</span><input type="checkbox" id="tog-readonly"></label>
+        <label class="toggle"><span>Enable Shell</span><input type="checkbox" id="tog-shell"></label>
+        <label class="toggle"><span>Disable Folder Jail</span><input type="checkbox" id="tog-jail"></label>
+        <label class="toggle"><span>Auto-Approve Hints</span><input type="checkbox" id="tog-auto"></label>
       </div>
-      <div style="margin-top:16px">
-        <div class="card-head" style="margin-bottom:8px">
+      <div class="folder-section">
+        <div class="card-head compact">
           <h2>Active Project Folder</h2>
-          <button onclick="pickFolder(this)">Browse Folder...</button>
+          <button type="button" id="btnPickFolder">Browse Folder...</button>
         </div>
+        <label class="field-label" for="projectInput">Project Path</label>
         <div class="folder-row">
-          <input id="projectInput" type="text" placeholder="Enter folder path..." onkeydown="if(event.key==='Enter')setProject()">
-          <button onclick="setProject()">Switch</button>
+          <input id="projectInput" type="text" placeholder="Enter folder path...">
+          <button type="button" id="btnSetProject">Switch</button>
         </div>
         <div class="recents" id="recentProjects"></div>
       </div>
@@ -297,7 +339,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       <h2>3. Live Activity &amp; Health Monitor</h2>
       <span class="badge" id="sessBadge">0 SSE / 0 MCP Sessions</span>
     </div>
-    <div class="grid-4" style="margin-bottom:16px">
+    <div class="grid-4">
       <div class="stat-card">
         <div class="stat-label">Requests / Min</div>
         <div class="stat-val" id="st-rpm">0</div>
@@ -315,17 +357,17 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
       <div class="stat-card">
         <div class="stat-label">24x7 Auto-Start</div>
-        <div class="stat-val" id="st-auto" style="font-size:15px">Check CLI</div>
+        <div class="stat-val sm" id="st-auto">Check CLI</div>
         <div class="stat-sub">Headless boot daemon</div>
       </div>
     </div>
-    <div class="grid-2" style="margin-bottom:0">
+    <div class="grid-2 mb-0">
       <div>
-        <div class="card-head" style="margin-bottom:8px">
+        <div class="card-head compact">
           <h2>Recent Tool Calls</h2>
-          <span class="hint" style="margin:0">Auto-refreshes every 2s</span>
+          <span class="hint m0">Auto-refreshes every 2s</span>
         </div>
-        <div style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
+        <div class="table-box">
           <table>
             <thead><tr><th>Time</th><th>Tool</th><th>Status</th><th>Latency</th></tr></thead>
             <tbody id="callsBody"><tr><td colspan="4" class="empty">No tool calls yet. Connect Claude, ChatGPT, or Gemini above.</td></tr></tbody>
@@ -333,54 +375,82 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         </div>
       </div>
       <div>
-        <div class="card-head" style="margin-bottom:8px">
+        <div class="card-head compact">
           <h2>Background Jobs &amp; 24x7 Setup</h2>
         </div>
-        <div id="jobsBox" style="border:1px solid var(--border);border-radius:10px;background:var(--bg);padding:10px;min-height:92px;margin-bottom:12px">
+        <div id="jobsBox" class="jobs-box">
           <div class="empty">No active background jobs.</div>
         </div>
-        <div style="font-size:12.5px;color:var(--muted)">
+        <div class="sub-note">
           Enable 24x7 headless boot startup (zero console windows, auto-restarts on crash):
         </div>
         <div class="cmd-box">
           <code id="autostartCmd">node fxckmcp.js install-autostart --funnel</code>
-          <button onclick="copyText('autostartCmd', this)">Copy</button>
+          <button type="button" id="btnCopyAutostart">Copy</button>
         </div>
       </div>
     </div>
   </div>
 </div>
-<div class="toast" id="toast"></div>
-<script>
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<script nonce="__FXCKMCP_NONCE__">
 const ADMIN = '__FXCKMCP_ADMIN__';
+let rawMcpUrl = '';
+let mcpUrlRevealed = false;
+
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
     return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];
   });
 }
-function toast(msg) {
+function maskMcpUrl(url) {
+  if (!url) return '';
+  const idx = url.indexOf('/mcp/');
+  if (idx === -1) return url;
+  const prefix = url.slice(0, idx + 5);
+  const tok = url.slice(idx + 5);
+  if (tok.length <= 8) return prefix + '••••••••';
+  return prefix + tok.slice(0, 4) + '••••••••••••' + tok.slice(-4);
+}
+function renderMcpUrl(fallbackText) {
+  const el = document.getElementById('mcpUrl');
+  const btn = document.getElementById('btnRevealUrl');
+  if (!rawMcpUrl) {
+    el.textContent = fallbackText || 'Waiting for tunnel URL...';
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = false;
+  el.textContent = mcpUrlRevealed ? rawMcpUrl : maskMcpUrl(rawMcpUrl);
+  btn.textContent = mcpUrlRevealed ? 'Hide' : 'Reveal';
+  btn.setAttribute('aria-pressed', mcpUrlRevealed ? 'true' : 'false');
+}
+function toast(msg, isError) {
   const el = document.getElementById('toast');
   el.textContent = msg;
+  el.classList.toggle('error', !!isError);
   el.classList.add('show');
   clearTimeout(window._t);
-  window._t = setTimeout(function() { el.classList.remove('show'); }, 2400);
+  window._t = setTimeout(function() { el.classList.remove('show'); }, 2800);
 }
-function copyText(id, btn) {
-  const text = document.getElementById(id).textContent.trim();
-  if (!text || text.indexOf('Waiting') === 0 || text.indexOf('Starting') === 0) return toast('Tunnel URL not ready yet');
+function copyText(text, btn) {
+  if (!text || text.indexOf('Waiting') === 0 || text.indexOf('Starting') === 0) return toast('Tunnel URL not ready yet', true);
   navigator.clipboard.writeText(text).then(function() {
     const orig = btn.textContent;
     btn.textContent = 'Copied!';
     toast('Copied to clipboard');
     setTimeout(function() { btn.textContent = orig; }, 1400);
-  }).catch(function() { toast('Copy failed — select manually'); });
+  }).catch(function() { toast('Copy failed — select manually', true); });
 }
-function selectTab(name, btn) {
+function selectTab(name) {
   ['claude', 'chatgpt', 'gemini'].forEach(function(k) {
-    document.getElementById('tab-' + k).style.display = (k === name) ? 'block' : 'none';
+    const panel = document.getElementById('tab-' + k);
+    const tabBtn = document.getElementById('tabBtn-' + k);
+    const active = k === name;
+    panel.hidden = !active;
+    tabBtn.classList.toggle('active', active);
+    tabBtn.setAttribute('aria-selected', active ? 'true' : 'false');
   });
-  document.querySelectorAll('.tab').forEach(function(t) { t.classList.remove('active'); });
-  btn.classList.add('active');
 }
 async function api(p, body) {
   const opts = { headers: { 'x-fxckmcp-admin': ADMIN } };
@@ -390,41 +460,67 @@ async function api(p, body) {
     opts.body = JSON.stringify(body);
   }
   const r = await fetch(p, opts);
-  return r.json();
+  let data = null;
+  try { data = await r.json(); } catch {}
+  if (!r.ok || (data && data.error && data.success === false)) {
+    const msg = (data && (data.error_description || data.error)) || ('HTTP ' + r.status);
+    throw new Error(msg);
+  }
+  return data || {};
 }
 async function setTunnel(mode) {
   toast('Switching tunnel to ' + mode + '...');
-  const r = await api('/api/set-tunnel', { mode: mode });
-  if (!r.success && r.error) toast(r.error);
-  else toast('Tunnel mode: ' + mode);
+  try {
+    const r = await api('/api/set-tunnel', { mode: mode });
+    if (r.success === false && r.error) toast(r.error, true);
+    else toast('Tunnel mode: ' + mode);
+  } catch (e) {
+    toast('Tunnel switch failed: ' + e.message, true);
+  }
   tick();
 }
 async function applyPreset(preset) {
   if (preset === 'fullpc' && !confirm('Enable Full PC Mode? The AI will be able to read, write, and run shell commands anywhere on this machine.')) return;
-  const r = await api('/api/preset', { preset: preset });
-  if (r.success) toast('Applied preset: ' + preset);
+  try {
+    const r = await api('/api/preset', { preset: preset });
+    if (r.success === false) toast(r.error || 'Failed to apply preset', true);
+    else toast('Applied preset: ' + preset);
+  } catch (e) {
+    toast('Preset failed: ' + e.message, true);
+  }
   tick();
 }
-async function saveSetting(key, value) {
+async function saveSetting(key, value, checkboxEl, prevChecked) {
   const payload = {};
   payload[key] = value;
-  await api('/api/settings', payload);
-  toast('Updated ' + key);
+  try {
+    const r = await api('/api/settings', payload);
+    if (r.success === false) throw new Error(r.error || 'Update failed');
+    toast('Updated ' + key);
+  } catch (e) {
+    if (checkboxEl) checkboxEl.checked = prevChecked;
+    toast('Failed to update ' + key + ': ' + e.message, true);
+  }
   tick();
 }
-async function toggleJail(checked) {
+async function toggleJail(checkboxEl) {
+  const checked = checkboxEl.checked;
   if (checked && !confirm('Disable Folder Jail? The AI will be able to access files outside the active project folder.')) {
-    document.getElementById('tog-jail').checked = false;
+    checkboxEl.checked = false;
     return;
   }
-  await saveSetting('skipJail', checked);
+  await saveSetting('skipJail', checked, checkboxEl, !checked);
 }
 async function setProject(pathOverride) {
   const p = pathOverride || document.getElementById('projectInput').value.trim();
   if (!p) return;
-  const r = await api('/api/set-project', { path: p });
-  if (r.success) toast('Switched folder to ' + r.project);
-  else toast(r.error || 'Failed to switch folder');
+  try {
+    const r = await api('/api/set-project', { path: p });
+    if (r.success) toast('Switched folder to ' + r.project);
+    else toast(r.error || 'Failed to switch folder', true);
+  } catch (e) {
+    toast('Failed to switch folder: ' + e.message, true);
+  }
   tick();
 }
 async function pickFolder(btn) {
@@ -432,15 +528,22 @@ async function pickFolder(btn) {
   try {
     const r = await api('/api/pick-folder', {});
     if (r.success) toast('Folder: ' + r.project);
-    else if (r.status === 'error') toast(r.error || 'Picker error');
+    else if (r.status === 'error') toast(r.error || 'Picker error', true);
+  } catch (e) {
+    toast('Folder picker failed: ' + e.message, true);
   } finally {
     btn.disabled = false; btn.textContent = 'Browse Folder...';
     tick();
   }
 }
 async function stopJob(id) {
-  await api('/api/stop-job', { id: id });
-  toast('Stopped ' + id);
+  try {
+    const r = await api('/api/stop-job', { id: id });
+    if (r.success === false) throw new Error(r.error || 'Stop failed');
+    toast('Stopped ' + id);
+  } catch (e) {
+    toast('Failed to stop ' + id + ': ' + e.message, true);
+  }
   tick();
 }
 function fmtUptime(s) {
@@ -457,14 +560,18 @@ async function tick() {
     document.getElementById('ver').textContent = 'v' + d.version;
     document.getElementById('uptimePill').textContent = 'Uptime: ' + fmtUptime(d.uptimeSec);
     document.getElementById('toolsPill').textContent = d.toolsCount + ' Tools';
-    document.getElementById('mcpUrl').textContent = d.mcpUrl || (d.tunnelMode === 'none' ? d.localMcpUrl : 'Starting ' + d.tunnelMode + ' tunnel...');
+    rawMcpUrl = d.mcpUrl || (d.tunnelMode === 'none' ? d.localMcpUrl : '');
+    renderMcpUrl('Starting ' + d.tunnelMode + ' tunnel...');
     document.getElementById('tunnelBadge').textContent = 'Tunnel: ' + d.tunnelMode + (d.publicUrl ? ' (Live)' : '');
     ['funnel', 'cloudflare', 'none'].forEach(function(m) {
       document.getElementById('tun-' + m).classList.toggle('active', d.tunnelMode === m);
     });
+    const isLocalOnly = d.tunnelMode === 'none';
+    document.getElementById('warn-claude').hidden = !isLocalOnly;
+    document.getElementById('warn-chatgpt').hidden = !isLocalOnly;
     const errEl = document.getElementById('tunnelErr');
-    if (d.tunnelError) { errEl.style.display = 'block'; errEl.textContent = d.tunnelError; }
-    else { errEl.style.display = 'none'; }
+    if (d.tunnelError) { errEl.hidden = false; errEl.textContent = d.tunnelError; }
+    else { errEl.hidden = true; }
     document.getElementById('tog-readonly').checked = !!d.readOnly;
     document.getElementById('tog-shell').checked = !d.disableShell;
     document.getElementById('tog-jail').checked = !!d.skipJail;
@@ -499,7 +606,7 @@ async function tick() {
     if (document.activeElement !== pInput) pInput.value = d.project;
     document.getElementById('recentProjects').innerHTML = (d.recentProjects || []).slice(0, 6).map(function(p) {
       const label = p.length > 36 ? '...' + p.slice(-33) : p;
-      return '<span class="chip" title="' + esc(p) + '" onclick="setProject(' + esc(JSON.stringify(p)) + ')">' + esc(label) + '</span>';
+      return '<button type="button" class="chip" title="' + esc(p) + '" data-project="' + esc(p) + '">' + esc(label) + '</button>';
     }).join('');
     const m = d.metrics || {};
     document.getElementById('st-rpm').textContent = m.requestsLastMin || 0;
@@ -521,10 +628,9 @@ async function tick() {
     const jb = document.getElementById('jobsBox');
     if (d.jobs && d.jobs.length) {
       jb.innerHTML = d.jobs.slice(-6).reverse().map(function(j) {
-        return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;border-bottom:1px solid var(--border)">' +
-          '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);font-size:12px">' +
-          '<strong>' + esc(j.id) + '</strong> [' + esc(j.status) + '] ' + esc(j.command) + '</div>' +
-          (j.status === 'running' ? '<button class="danger" onclick="stopJob(' + esc(JSON.stringify(j.id)) + ')">Stop</button>' : '') +
+        return '<div class="job-row">' +
+          '<div class="job-meta"><strong>' + esc(j.id) + '</strong> [' + esc(j.status) + '] ' + esc(j.command) + '</div>' +
+          (j.status === 'running' ? '<button type="button" class="danger" data-stop-job="' + esc(j.id) + '">Stop</button>' : '') +
           '</div>';
       }).join('');
     } else {
@@ -535,6 +641,57 @@ async function tick() {
     document.getElementById('statusDot').className = 'dot danger';
   }
 }
+
+// Delegated & bound event listeners (zero inline handlers for strict CSP)
+document.getElementById('btnRevealUrl').addEventListener('click', function() {
+  mcpUrlRevealed = !mcpUrlRevealed;
+  renderMcpUrl();
+});
+document.getElementById('btnCopyMcp').addEventListener('click', function() {
+  copyText(rawMcpUrl, this);
+});
+document.getElementById('btnCopyAutostart').addEventListener('click', function() {
+  copyText(document.getElementById('autostartCmd').textContent.trim(), this);
+});
+document.querySelectorAll('.tab[data-tab]').forEach(function(btn) {
+  btn.addEventListener('click', function() { selectTab(btn.getAttribute('data-tab')); });
+});
+document.querySelectorAll('.tunnel-btn[data-tunnel]').forEach(function(btn) {
+  btn.addEventListener('click', function() { setTunnel(btn.getAttribute('data-tunnel')); });
+});
+document.querySelectorAll('.preset[data-preset]').forEach(function(btn) {
+  btn.addEventListener('click', function() { applyPreset(btn.getAttribute('data-preset')); });
+});
+document.getElementById('tog-readonly').addEventListener('change', function() {
+  saveSetting('readOnly', this.checked, this, !this.checked);
+});
+document.getElementById('tog-shell').addEventListener('change', function() {
+  saveSetting('disableShell', !this.checked, this, !this.checked);
+});
+document.getElementById('tog-jail').addEventListener('change', function() {
+  toggleJail(this);
+});
+document.getElementById('tog-auto').addEventListener('change', function() {
+  saveSetting('autoApprove', this.checked, this, !this.checked);
+});
+document.getElementById('btnPickFolder').addEventListener('click', function() {
+  pickFolder(this);
+});
+document.getElementById('btnSetProject').addEventListener('click', function() {
+  setProject();
+});
+document.getElementById('projectInput').addEventListener('keydown', function(event) {
+  if (event.key === 'Enter') setProject();
+});
+document.getElementById('recentProjects').addEventListener('click', function(event) {
+  const btn = event.target.closest('button[data-project]');
+  if (btn) setProject(btn.getAttribute('data-project'));
+});
+document.getElementById('jobsBox').addEventListener('click', function(event) {
+  const btn = event.target.closest('button[data-stop-job]');
+  if (btn) stopJob(btn.getAttribute('data-stop-job'));
+});
+
 tick();
 setInterval(tick, 2000);
 </script>

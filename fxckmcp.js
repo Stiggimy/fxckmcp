@@ -383,6 +383,9 @@ function loadToken() {
   try {
     fs.mkdirSync(path.dirname(tokenFile), { recursive: true, mode: 0o700 });
     fs.writeFileSync(tokenFile, fresh + '\n', { mode: 0o600 });
+    if (args.includes('--rotate-token')) {
+      try { fs.unlinkSync(path.join(fxckMcpHome, 'oauth-tokens.json')); } catch {}
+    }
   } catch {}
   return fresh;
 }

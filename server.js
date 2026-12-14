@@ -31,6 +31,7 @@ const { spawn, spawnSync, execFile } = require('child_process');
 const os = require('os');
 const crypto = require('crypto');
 const dns = require('dns');
+const net = require('net');
 const zlib = require('zlib');
 const { DASHBOARD_HTML } = require('./dashboard');
 
@@ -313,22 +314,49 @@ function realpathOrAncestor(abs) {
     cur = parent;
   }
 }
+function realpathPreservingTail(abs) {
+  let cur = path.resolve(abs);
+  const tail = [];
+  for (;;) {
+    try {
+      const resolved = fs.realpathSync(cur);
+      return tail.length ? path.join(resolved, ...tail.reverse()) : resolved;
+    } catch {}
+    const parent = path.dirname(cur);
+    if (parent === cur) return tail.length ? path.join(cur, ...tail.reverse()) : cur;
+    tail.push(path.basename(cur));
+    cur = parent;
+  }
+}
 function isOutsideRoot(root, candidate) {
-  const rNorm = process.platform === 'win32' ? root.toLowerCase() : root;
-  const cNorm = process.platform === 'win32' ? candidate.toLowerCase() : candidate;
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const rNorm = caseInsensitive ? root.toLowerCase() : root;
+  const cNorm = caseInsensitive ? candidate.toLowerCase() : candidate;
   const rel = path.relative(rNorm, cNorm);
   return rel.startsWith('..') || path.isAbsolute(rel);
 }
 function resolveInProject(p) {
   const raw = String(p || '.');
   if (raw.includes('\0')) throw new Error('Invalid path: contains null byte');
-  const abs = path.resolve(projectRoot, raw);
-  if (SKIP_JAIL) return abs;
-  const root = realpathOrAncestor(projectRoot);
+  const logicalRoot = path.resolve(projectRoot);
+  if (SKIP_JAIL) return path.resolve(logicalRoot, raw);
+  const root = realpathOrAncestor(logicalRoot);
+  let abs;
+  if (path.isAbsolute(raw)) {
+    const resolvedRaw = path.resolve(raw);
+    if (!isOutsideRoot(logicalRoot, resolvedRaw)) {
+      const rel = path.relative(logicalRoot, resolvedRaw);
+      abs = path.resolve(root, rel);
+    } else {
+      abs = resolvedRaw;
+    }
+  } else {
+    abs = path.resolve(root, raw);
+  }
   if (isOutsideRoot(root, abs)) {
     throw new Error(`Path escapes project folder: ${p}`);
   }
-  const real = realpathOrAncestor(abs);
+  const real = realpathPreservingTail(abs);
   if (isOutsideRoot(root, real)) {
     throw new Error(`Path escapes project folder via symlink: ${p}`);
   }
@@ -336,13 +364,19 @@ function resolveInProject(p) {
 }
 function assertNotGitInternal(abs) {
   if (!DISABLE_SHELL) return;
-  const rel = path.relative(realpathOrAncestor(projectRoot), realpathOrAncestor(abs)).split(path.sep).join('/');
-  if (rel === '.gitmodules' || rel === '.git/config' || rel.startsWith('.git/hooks/')) {
+  const resolved = realpathPreservingTail(abs);
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const segments = resolved.split(/[\\/]+/).filter(Boolean).map((s) => (caseInsensitive ? s.toLowerCase() : s));
+  if (segments.some((s) => s === '.git' || s === '.gitmodules' || s === '.gitattributes')) {
     throw new Error('Writing git internals is blocked while shell is disabled');
   }
 }
 function relOf(abs) {
-  const r = path.relative(projectRoot, abs);
+  const canonicalRoot = realpathOrAncestor(projectRoot);
+  let r = path.relative(canonicalRoot, abs);
+  if (r.startsWith('..') || path.isAbsolute(r)) {
+    r = path.relative(projectRoot, abs);
+  }
   if (r.startsWith('..') || path.isAbsolute(r)) return abs.split(path.sep).join('/');
   return r === '' ? '.' : r.split(path.sep).join('/');
 }
@@ -461,41 +495,139 @@ function runGit(gitArgs, timeoutMs = 30000) {
   });
 }
 
-function isPrivateHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0') return true;
-  if (h.includes(':')) {
-    if (h.startsWith('::ffff:')) return isPrivateHost(h.slice(7));
-    return h.startsWith('fe8') || h.startsWith('fe9') || h.startsWith('fea') || h.startsWith('feb') || h.startsWith('fc') || h.startsWith('fd');
+function isPrivateIpv4Octets(a, b, c, d) {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24
+  if (a === 192 && b === 0 && c === 2) return true; // TEST-NET-1
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // Multicast (224.0.0.0/4) & reserved (240.0.0.0/4)
+  return false;
+}
+
+function expandIpv6(addr) {
+  let s = addr.toLowerCase();
+  const lastColon = s.lastIndexOf(':');
+  if (s.includes('.') && lastColon !== -1) {
+    const v4 = s.slice(lastColon + 1).split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((v4[0] << 8) | v4[1]).toString(16);
+    const lo = ((v4[2] << 8) | v4[3]).toString(16);
+    s = s.slice(0, lastColon + 1) + hi + ':' + lo;
   }
-  const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
-  return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  const halves = s.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 1 && missing !== 0) return null;
+  if (missing < 0) return null;
+  const groups = [...left, ...Array(missing).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  const nums = groups.map((g) => parseInt(g, 16));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return nums;
+}
+
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').split('%')[0].replace(/\.$/, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '::' || h === '0.0.0.0') return true;
+  const ipVer = net.isIP(h);
+  if (ipVer === 4) {
+    const [a, b, c, d] = h.split('.').map(Number);
+    return isPrivateIpv4Octets(a, b, c, d);
+  }
+  if (ipVer === 6 || h.includes(':')) {
+    const groups = expandIpv6(h);
+    if (!groups) return true;
+    const isAllZeroPrefix5 = groups.slice(0, 5).every((g) => g === 0);
+    if (isAllZeroPrefix5 && groups[5] === 0xffff) {
+      return isPrivateIpv4Octets(groups[6] >> 8, groups[6] & 0xff, groups[7] >> 8, groups[7] & 0xff);
+    }
+    if (groups.slice(0, 7).every((g) => g === 0) && (groups[7] === 0 || groups[7] === 1)) return true;
+    if ((groups[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((groups[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((groups[0] & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+    if (groups[0] === 0x0064 && groups[1] === 0xff9b && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0) return true; // 64:ff9b::/96 NAT64
+    if (groups[0] === 0x2002) return true; // 2002::/16 6to4
+    return false;
+  }
+  return false;
 }
 
 function fetchUrl(url, hops = 0) {
   return new Promise((resolve, reject) => {
     if (!/^https:\/\//.test(url)) return reject(new Error('Only https:// URLs are allowed'));
-    let host;
-    try { host = new URL(url).hostname; } catch { return reject(new Error('Invalid URL')); }
+    let parsed;
+    try { parsed = new URL(url); } catch { return reject(new Error('Invalid URL')); }
+    const host = parsed.hostname;
     if (isPrivateHost(host)) return reject(new Error('Blocked: private/loopback addresses are not allowed'));
     if (hops > 5) return reject(new Error('Too many redirects (limit 5)'));
     dns.promises.lookup(host, { all: true }).then((addrs) => {
-      if (addrs.some((a) => isPrivateHost(a.address))) return reject(new Error('Blocked: host resolves to a private/loopback address'));
-      doFetch();
-    }).catch(() => doFetch());
-    function doFetch() {
-      https.get(url, { headers: { 'User-Agent': `fxckmcp/${VERSION}` }, timeout: 20000 }, (res) => {
+      if (!Array.isArray(addrs) || !addrs.length) {
+        return reject(new Error('Blocked: DNS lookup returned no addresses'));
+      }
+      if (addrs.some((a) => isPrivateHost(a.address))) {
+        return reject(new Error('Blocked: host resolves to a private/loopback address'));
+      }
+      doFetch(addrs[0]);
+    }).catch((err) => {
+      reject(new Error(`Blocked: DNS resolution failed (${err && err.code ? err.code : 'lookup error'})`));
+    });
+    function doFetch(pinned) {
+      let settled = false;
+      const done = (err, val) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(err);
+        else resolve(val);
+      };
+      const pinnedLookup = (_hostname, options, cb) => {
+        if (typeof options === 'function') { cb = options; options = {}; }
+        if (options && options.all) {
+          return cb(null, [{ address: pinned.address, family: pinned.family }]);
+        }
+        return cb(null, pinned.address, pinned.family);
+      };
+      const req = https.get(url, {
+        headers: { 'User-Agent': `fxckmcp/${VERSION}` },
+        timeout: 20000,
+        lookup: pinnedLookup,
+        servername: host.replace(/^\[|\]$/g, '')
+      }, (res) => {
         if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
           res.resume();
-          return resolve(fetchUrl(new URL(res.headers.location, url).toString(), hops + 1));
+          let nextUrl;
+          try { nextUrl = new URL(res.headers.location, url).toString(); }
+          catch { return done(new Error('Invalid redirect Location header')); }
+          return fetchUrl(nextUrl, hops + 1).then((v) => done(null, v), (e) => done(e));
         }
         let body = '';
         res.setEncoding('utf8');
-        res.on('data', (d) => { body += d; if (body.length > 300000) res.destroy(); });
-        res.on('end', () => resolve(body.slice(0, 300000)));
-      }).on('error', reject);
+        res.on('data', (d) => {
+          if (settled) return;
+          body += d;
+          if (body.length > 300000) {
+            done(null, body.slice(0, 300000));
+            res.destroy();
+          }
+        });
+        res.on('end', () => done(null, body.slice(0, 300000)));
+        res.on('close', () => done(null, body.slice(0, 300000)));
+        res.on('error', (err) => done(err));
+      });
+      req.on('timeout', () => {
+        const err = new Error('Request timed out after 20000ms');
+        req.destroy(err);
+        done(err);
+      });
+      req.on('error', (err) => done(err));
     }
   });
 }
@@ -680,8 +812,8 @@ const TOOLS = [
         if (String(p).includes('\0')) throw new Error('Invalid path');
         const abs = resolveInProject(p);
         const rel = path.relative(realpathOrAncestor(projectRoot), abs).split(path.sep).join('/');
-        if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || rel.startsWith(':')) throw new Error(`Path escapes project folder: ${p}`);
-        gArgs.push('--', rel);
+        if (rel.startsWith('..') || path.isAbsolute(rel) || rel.startsWith(':')) throw new Error(`Path escapes project folder: ${p}`);
+        gArgs.push('--', rel || '.');
       }
       return (await runGit(gArgs)).output || '(no diff)';
     }
@@ -968,14 +1100,6 @@ function hostAllowed(req) {
   if (publicUrl) {
     try { if (h === new URL(publicUrl).host.toLowerCase()) return true; } catch {}
   }
-  if (tunnelMode === 'funnel' && /^[a-z0-9.-]+\.ts\.net(?::\d+)?$/.test(h)) {
-    if (!publicUrl) {
-      publicUrl = 'https://' + h.replace(/:\d+$/, '');
-      saveConfig({ tunnel: 'funnel', publicUrl });
-      logEvent('INFO', `Learned Funnel publicUrl from incoming request: ${publicUrl}`);
-    }
-    return true;
-  }
   return false;
 }
 
@@ -1049,6 +1173,22 @@ function validRedirectUri(u) {
   } catch { return false; }
 }
 const oauthCodes = new Map();
+const oauthPending = new Map();
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function pruneOAuthPending() {
+  const now = Date.now();
+  for (const [k, v] of oauthPending) { if (v.exp < now) oauthPending.delete(k); }
+  if (oauthPending.size > 200) {
+    const excess = oauthPending.size - 200;
+    let i = 0;
+    for (const k of oauthPending.keys()) {
+      oauthPending.delete(k);
+      if (++i >= excess) break;
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // HTTP Server
@@ -1140,7 +1280,7 @@ const server = http.createServer(async (req, res) => {
         scopes_supported: ['mcp', 'mcp:read', 'mcp:write'],
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
-        code_challenge_methods_supported: ['S256', 'plain'],
+        code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['client_secret_post', 'client_secret_basic', 'none']
       });
     }
@@ -1158,8 +1298,8 @@ const server = http.createServer(async (req, res) => {
       const meta = await readJsonBody(req, 65536);
       const rawUris = Array.isArray(meta.redirect_uris) ? meta.redirect_uris : [];
       const redirectUris = rawUris.filter((u) => validRedirectUri(u));
-      if (rawUris.length && !redirectUris.length) {
-        return sendJson(res, 400, { error: 'invalid_redirect_uri', error_description: 'redirect_uris must be https (or http loopback)' });
+      if (!redirectUris.length || redirectUris.length !== rawUris.length) {
+        return sendJson(res, 400, { error: 'invalid_redirect_uri', error_description: 'At least one valid https (or http loopback) redirect_uri is required' });
       }
       const authMethod = ['none', 'client_secret_post', 'client_secret_basic'].includes(meta.token_endpoint_auth_method) ? meta.token_endpoint_auth_method : 'client_secret_post';
       const clientId = 'fxmcp_' + crypto.randomBytes(16).toString('hex');
@@ -1180,30 +1320,83 @@ const server = http.createServer(async (req, res) => {
       if (clientSecret) out.client_secret = clientSecret;
       return sendJson(res, 201, out);
     }
-    if (url.pathname === '/oauth/authorize') {
-      const redirectUri = url.searchParams.get('redirect_uri');
+    if (url.pathname === '/oauth/authorize' && req.method === 'GET') {
+      const redirectUri = url.searchParams.get('redirect_uri') || '';
       const state = url.searchParams.get('state') || '';
+      const scope = url.searchParams.get('scope') || 'mcp';
       const clientId = url.searchParams.get('client_id') || '';
       const client = oauthClients.get(clientId);
-      if (redirectUri) {
-        if (!client) return sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id — register first' });
-        if (url.searchParams.get('response_type') !== 'code') return sendJson(res, 400, { error: 'unsupported_response_type' });
-        const challenge = url.searchParams.get('code_challenge') || '';
-        if (!challenge && client.authMethod === 'none') return sendJson(res, 400, { error: 'invalid_request', error_description: 'code_challenge (PKCE) is required for public clients' });
-        const uriOk = client.redirect_uris.length ? client.redirect_uris.includes(redirectUri) : validRedirectUri(redirectUri);
-        if (!uriOk) return sendJson(res, 400, { error: 'invalid_redirect_uri' });
-        const code = crypto.randomBytes(32).toString('hex');
-        oauthCodes.set(code, { exp: Date.now() + 600000, challenge, method: url.searchParams.get('code_challenge_method') || 'S256', clientId, redirectUri });
-        if (oauthCodes.size > 100) { for (const [k, v] of oauthCodes) { if (v.exp < Date.now()) oauthCodes.delete(k); } }
-        const target = new URL(redirectUri);
-        target.searchParams.set('code', code);
-        if (state) target.searchParams.set('state', state);
-        const issBase = publicUrl || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
-        target.searchParams.set('iss', issBase);
-        res.writeHead(302, { Location: target.toString() });
+      if (!redirectUri) return sendJson(res, 400, { error: 'invalid_request', error_description: 'redirect_uri is required' });
+      if (!client) return sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id — register first' });
+      if (url.searchParams.get('response_type') !== 'code') return sendJson(res, 400, { error: 'unsupported_response_type' });
+      const challenge = url.searchParams.get('code_challenge') || '';
+      const method = url.searchParams.get('code_challenge_method') || '';
+      if (!challenge || method !== 'S256') {
+        return sendJson(res, 400, { error: 'invalid_request', error_description: 'PKCE with code_challenge_method=S256 is required' });
+      }
+      if (!Array.isArray(client.redirect_uris) || !client.redirect_uris.includes(redirectUri)) {
+        return sendJson(res, 400, { error: 'invalid_redirect_uri' });
+      }
+      pruneOAuthPending();
+      const nonce = crypto.randomBytes(24).toString('hex');
+      oauthPending.set(nonce, {
+        exp: Date.now() + 300000,
+        clientId,
+        redirectUri,
+        state,
+        scope,
+        challenge,
+        method: 'S256'
+      });
+      const consentHtml = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize FxckMcp</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#090b10;color:#eef2ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;padding:20px}.box{width:100%;max-width:440px;background:#111520;border:1px solid #252c40;border-radius:14px;padding:24px;box-shadow:0 16px 40px rgba(0,0,0,.4)}h1{margin:0 0 8px;font-size:19px}p{margin:0 0 16px;font-size:13px;color:#8b95b3}dl{margin:0 0 16px;background:#090b10;border:1px solid #252c40;border-radius:10px;padding:12px;font-size:12.5px}dt{color:#8b95b3;font-size:11px;text-transform:uppercase;margin-top:8px}dt:first-child{margin-top:0}dd{margin:2px 0 0;font-family:ui-monospace,monospace;word-break:break-all;color:#22d3ee}label{display:block;font-size:12.5px;font-weight:600;margin-bottom:6px}input[type=password]{width:100%;box-sizing:border-box;background:#090b10;border:1px solid #3a4566;border-radius:8px;padding:10px;color:#eef2ff;font-family:ui-monospace,monospace;font-size:13px;margin-bottom:14px}.row{display:flex;gap:10px}button{flex:1;cursor:pointer;padding:10px 14px;border-radius:8px;font-weight:600;font-size:13px;border:1px solid #3a4566;background:#171c2b;color:#eef2ff}button.primary{background:linear-gradient(135deg,#7c5cff,#5b3df5);border-color:transparent;color:#fff}</style></head><body><div class="box"><h1>Authorize FxckMcp Access</h1><p>An application is requesting OAuth 2.1 access to your local FxckMcp bridge. Enter your FxckMcp server token to approve.</p><dl><dt>Client ID</dt><dd>${escHtml(clientId)}</dd><dt>Redirect URI</dt><dd>${escHtml(redirectUri)}</dd><dt>Scope</dt><dd>${escHtml(scope)}</dd></dl><form method="POST" action="/oauth/authorize"><input type="hidden" name="nonce" value="${escHtml(nonce)}"><label for="ownerToken">Owner Server Token</label><input id="ownerToken" name="token" type="password" required autocomplete="off" placeholder="Paste your FxckMcp server token"><div class="row"><button type="submit" name="action" value="deny">Deny</button><button type="submit" name="action" value="approve" class="primary">Approve</button></div></form></div></body></html>`;
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+      });
+      return res.end(consentHtml);
+    }
+    if (url.pathname === '/oauth/authorize' && req.method === 'POST') {
+      const raw = await readBody(req, 16384);
+      const form = new URLSearchParams(raw);
+      const nonce = form.get('nonce') || '';
+      const action = form.get('action') || 'approve';
+      const ownerToken = form.get('token') || '';
+      const pending = oauthPending.get(nonce);
+      if (nonce) oauthPending.delete(nonce);
+      if (!pending || pending.exp < Date.now()) {
+        return sendJson(res, 403, { error: 'invalid_request', error_description: 'Missing, reused, or expired authorization nonce' });
+      }
+      if (action === 'deny') {
+        const denyTarget = new URL(pending.redirectUri);
+        denyTarget.searchParams.set('error', 'access_denied');
+        if (pending.state) denyTarget.searchParams.set('state', pending.state);
+        res.writeHead(302, { Location: denyTarget.toString(), 'Cache-Control': 'no-store' });
         return res.end();
       }
-      return sendJson(res, 200, { status: 'authorized' });
+      if (!ownerToken || !TOKEN || !safeEqual(ownerToken, TOKEN)) {
+        logEvent('WARN', `401 OAuth consent rejected for client=${pending.clientId}`);
+        return sendJson(res, 401, { error: 'access_denied', error_description: 'Invalid owner token' });
+      }
+      const code = crypto.randomBytes(32).toString('hex');
+      oauthCodes.set(code, {
+        exp: Date.now() + 600000,
+        challenge: pending.challenge,
+        method: 'S256',
+        clientId: pending.clientId,
+        redirectUri: pending.redirectUri
+      });
+      if (oauthCodes.size > 100) { for (const [k, v] of oauthCodes) { if (v.exp < Date.now()) oauthCodes.delete(k); } }
+      const target = new URL(pending.redirectUri);
+      target.searchParams.set('code', code);
+      if (pending.state) target.searchParams.set('state', pending.state);
+      const issBase = publicUrl || `http://${req.headers.host || '127.0.0.1:' + PORT}`;
+      target.searchParams.set('iss', issBase);
+      res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store' });
+      return res.end();
     }
     if (url.pathname === '/oauth/token' && req.method === 'POST') {
       const raw = await readBody(req, 65536);
@@ -1219,50 +1412,67 @@ const server = http.createServer(async (req, res) => {
         } catch {}
       }
       const grantType = form.get('grant_type') || 'authorization_code';
-      const mintTokens = (cid, keepRefresh) => {
+      const REFRESH_TTL_MS = 30 * 86400000;
+      const mintTokens = (cid) => {
+        const now = Date.now();
         const access = 'fxmcp_at_' + crypto.randomBytes(32).toString('hex');
-        oauthTokens.set(sha256hex(access), { type: 'access', clientId: cid, exp: Date.now() + 86400000, createdAt: Date.now() });
-        let refresh = keepRefresh;
-        if (!refresh) {
-          refresh = 'fxmcp_rt_' + crypto.randomBytes(32).toString('hex');
-          oauthTokens.set(sha256hex(refresh), { type: 'refresh', clientId: cid, exp: 0, createdAt: Date.now() });
-        }
+        const refresh = 'fxmcp_rt_' + crypto.randomBytes(32).toString('hex');
+        oauthTokens.set(sha256hex(access), { type: 'access', clientId: cid, exp: now + 86400000, createdAt: now });
+        oauthTokens.set(sha256hex(refresh), { type: 'refresh', clientId: cid, exp: now + REFRESH_TTL_MS, createdAt: now });
         saveOAuth();
         return { access_token: access, token_type: 'Bearer', expires_in: 86400, refresh_token: refresh, scope: 'mcp' };
       };
       if (grantType === 'refresh_token') {
         const rt = form.get('refresh_token') || '';
-        const rec = oauthTokens.get(sha256hex(rt));
-        if (!rec || rec.type !== 'refresh') return sendJson(res, 401, { error: 'invalid_grant', error_description: 'Unknown refresh token' });
+        const rtHash = sha256hex(rt);
+        const rec = oauthTokens.get(rtHash);
+        if (!rec || rec.type !== 'refresh' || (rec.exp && rec.exp < Date.now())) {
+          if (rec && rec.exp && rec.exp < Date.now()) { oauthTokens.delete(rtHash); saveOAuth(); }
+          return sendJson(res, 401, { error: 'invalid_grant', error_description: 'Unknown or expired refresh token' });
+        }
         const client = oauthClients.get(rec.clientId);
-        if (client && client.authMethod !== 'none' && !safeEqual(sha256hex(secret), client.secretHash)) {
+        if (!client) return sendJson(res, 401, { error: 'invalid_client', error_description: 'Client no longer registered' });
+        if (clientId && clientId !== rec.clientId) return sendJson(res, 401, { error: 'invalid_client', error_description: 'Client ID mismatch' });
+        if (client.authMethod !== 'none' && !safeEqual(sha256hex(secret), client.secretHash)) {
           return sendJson(res, 401, { error: 'invalid_client', error_description: 'Client secret mismatch' });
         }
-        return sendJson(res, 200, mintTokens(rec.clientId, rt));
+        oauthTokens.delete(rtHash);
+        return sendJson(res, 200, mintTokens(rec.clientId));
       }
       const code = form.get('code') || '';
       const rec = oauthCodes.get(code);
       if (code) oauthCodes.delete(code);
       if (!rec || rec.exp < Date.now()) return sendJson(res, 401, { error: 'invalid_grant', error_description: 'Unknown or expired code' });
-      if (clientId && rec.clientId !== clientId) return sendJson(res, 401, { error: 'invalid_grant', error_description: 'Code was issued to another client' });
+      if (!clientId || rec.clientId !== clientId) return sendJson(res, 401, { error: 'invalid_grant', error_description: 'client_id is required and must match authorization code' });
       const redirectUri = form.get('redirect_uri') || '';
-      if (redirectUri && rec.redirectUri && redirectUri !== rec.redirectUri) return sendJson(res, 401, { error: 'invalid_grant', error_description: 'redirect_uri mismatch' });
-      let pkceOk = !rec.challenge;
-      if (rec.challenge) {
-        const verifier = form.get('code_verifier') || '';
-        pkceOk = !!verifier && safeEqual(rec.method === 'plain' ? verifier : crypto.createHash('sha256').update(verifier).digest('base64url'), rec.challenge);
-      }
+      if (!redirectUri || redirectUri !== rec.redirectUri) return sendJson(res, 401, { error: 'invalid_grant', error_description: 'redirect_uri is required and must match authorization code' });
+      if (!rec.challenge || rec.method !== 'S256') return sendJson(res, 401, { error: 'invalid_grant', error_description: 'S256 PKCE is required' });
+      const verifier = form.get('code_verifier') || '';
+      const pkceOk = !!verifier && safeEqual(crypto.createHash('sha256').update(verifier).digest('base64url'), rec.challenge);
       const client = oauthClients.get(rec.clientId);
-      let secretOk = !client || client.authMethod === 'none';
-      if (client && client.authMethod !== 'none') secretOk = safeEqual(sha256hex(secret), client.secretHash);
+      if (!client) return sendJson(res, 401, { error: 'invalid_client', error_description: 'Client no longer registered' });
+      const secretOk = client.authMethod === 'none' ? true : safeEqual(sha256hex(secret), client.secretHash);
       if (!pkceOk || !secretOk) return sendJson(res, 401, { error: 'invalid_client', error_description: 'PKCE verifier or client secret mismatch' });
-      return sendJson(res, 200, mintTokens(rec.clientId, ''));
+      return sendJson(res, 200, mintTokens(rec.clientId));
     }
 
     // Dashboard & control plane
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/dashboard')) {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      return res.end(DASHBOARD_HTML.replace('__FXCKMCP_ADMIN__', ADMIN_SECRET));
+      const nonce = crypto.randomBytes(16).toString('base64');
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+        'Content-Security-Policy': `default-src 'self'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
+      });
+      return res.end(
+        DASHBOARD_HTML
+          .replace('__FXCKMCP_ADMIN__', ADMIN_SECRET)
+          .replace(/__FXCKMCP_NONCE__/g, nonce)
+      );
     }
     if (req.method === 'GET' && url.pathname === '/api/dashboard') {
       return sendJson(res, 200, dashboardData());

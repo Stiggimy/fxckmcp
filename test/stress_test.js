@@ -225,13 +225,20 @@ async function main() {
       assert.strictEqual(r2.status, 404);
     });
 
-    await test('Dashboard HTML serves loopback-only and extracts admin secret', async () => {
+    await test('Dashboard HTML serves loopback-only, sets strict CSP/anti-framing headers, and extracts admin secret', async () => {
       const r = await req('GET', '/');
       assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.headers['x-frame-options'], 'DENY');
+      assert.strictEqual(r.headers['x-content-type-options'], 'nosniff');
+      assert.strictEqual(r.headers['referrer-policy'], 'no-referrer');
+      const csp = r.headers['content-security-policy'] || '';
+      assert(csp.includes("frame-ancestors 'none'"), 'CSP missing frame-ancestors none');
+      assert(/script-src 'nonce-[A-Za-z0-9+/=]+'/.test(csp), 'CSP missing script nonce');
+      assert(!/\son(?:click|change|keydown)=/i.test(r.text), 'Dashboard HTML must not contain inline event handlers');
       assert(r.text.includes('FxckMcp'));
       assert(r.text.includes('Claude Web'));
       assert(r.text.includes('ChatGPT'));
-      assert(r.text.includes('Gemini Web'));
+      assert(r.text.includes('Gemini / CLI'));
       const m = r.text.match(/const ADMIN = '([0-9a-f]{64})'/);
       assert(m, 'Admin secret missing from dashboard HTML');
       adminSecret = m[1];
@@ -310,18 +317,46 @@ async function main() {
       assert.strictEqual(JSON.parse(info.json.result.content[0].text).type, 'file');
     });
 
-    await test('Git tools: git_status and git_diff', async () => {
+    await test('Git tools: git_status and git_diff (including path=".")', async () => {
       const st = await mcpPost({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'git_status', arguments: {} } });
       assert.strictEqual(st.json.result.isError, false);
       assert(st.json.result.content[0].text.includes('hello.txt'));
 
       await mcpPost({ jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'edit_file', arguments: { path: 'sample.txt', old_text: 'line_1:', new_text: 'line_1_mod:' } } });
       const df = await mcpPost({ jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'git_diff', arguments: { path: 'sample.txt' } } });
+      assert.strictEqual(df.json.result.isError, false);
       assert(df.json.result.content[0].text.includes('line_1_mod:'));
+
+      const dfDot = await mcpPost({ jsonrpc: '2.0', id: 190, method: 'tools/call', params: { name: 'git_diff', arguments: { path: '.' } } });
+      assert.strictEqual(dfDot.json.result.isError, false);
+      assert(dfDot.json.result.content[0].text.includes('line_1_mod:'));
     });
 
-    await test('SSRF protection blocks http:// and private/loopback addresses', async () => {
-      for (const u of ['http://example.com', 'https://127.0.0.1/', 'https://localhost/', 'https://169.254.169.254/latest/meta-data/']) {
+    await test('Git internal write guard blocks new hooks, .gitmodules, .gitattributes & mixed-case while shell is OFF', async () => {
+      for (const badGit of ['.git/hooks/post-checkout', '.gitmodules', '.gitattributes', '.GIT/config', 'sub/.git/hooks/pre-commit']) {
+        const r = await mcpPost({ jsonrpc: '2.0', id: 195, method: 'tools/call', params: { name: 'write_file', arguments: { path: badGit, content: 'blocked\n' } } });
+        assert.strictEqual(r.json.result.isError, true, `Expected git internal block for ${badGit}`);
+      }
+      assert(!fs.existsSync(path.join(PROJECT_DIR, '.git', 'hooks', 'post-checkout')));
+      assert(!fs.existsSync(path.join(PROJECT_DIR, '.gitmodules')));
+      // Non-internal dotfiles like .gitignore remain allowed
+      const okGi = await mcpPost({ jsonrpc: '2.0', id: 196, method: 'tools/call', params: { name: 'write_file', arguments: { path: '.gitignore', content: 'node_modules/\n' } } });
+      assert.strictEqual(okGi.json.result.isError, false);
+    });
+
+    await test('SSRF protection blocks http://, private/loopback, IPv6-mapped IPv4, Tailscale CGNAT, and DNS fail-closed', async () => {
+      for (const u of [
+        'http://example.com',
+        'https://127.0.0.1/',
+        'https://localhost/',
+        'https://169.254.169.254/latest/meta-data/',
+        'https://[::ffff:127.0.0.1]:19999/',
+        'https://[::ffff:7f00:1]:19999/',
+        'https://100.64.0.1:19999/',
+        'https://224.0.0.1/',
+        'https://[fc00::1]/',
+        'https://nonexistent.invalid/'
+      ]) {
         const r = await mcpPost({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'fetch_url', arguments: { url: u } } });
         assert.strictEqual(r.json.result.isError, true, `Expected SSRF block for ${u}`);
       }
@@ -387,10 +422,15 @@ async function main() {
       sse.close();
     });
 
-    await test('OAuth 2.1 + PKCE dynamic registration, authorization, token & refresh flow', async () => {
+    await test('OAuth 2.1 + PKCE owner-authenticated consent, S256-only enforcement, token & refresh rotation', async () => {
       const meta = await req('GET', '/.well-known/oauth-authorization-server');
       assert.strictEqual(meta.status, 200);
       assert(meta.json.registration_endpoint.endsWith('/oauth/register'));
+      assert.deepStrictEqual(meta.json.code_challenge_methods_supported, ['S256']);
+
+      // Empty redirect_uris must be rejected
+      const badReg = await req('POST', '/oauth/register', { body: { redirect_uris: [], token_endpoint_auth_method: 'none' } });
+      assert.strictEqual(badReg.status, 400);
 
       const reg = await req('POST', '/oauth/register', {
         body: { redirect_uris: ['https://claude.ai/api/mcp/auth_callback'], token_endpoint_auth_method: 'none' }
@@ -398,10 +438,41 @@ async function main() {
       assert.strictEqual(reg.status, 201);
       const clientId = reg.json.client_id;
 
+      // plain PKCE must be rejected
+      const plainAuth = await req('GET', `/oauth/authorize?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=abc&code_challenge_method=plain`);
+      assert.strictEqual(plainAuth.status, 400);
+
+      // GET /oauth/authorize must render owner consent HTML (never auto-issue 302 code)
       const verifier = crypto.randomBytes(32).toString('base64url');
       const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
       const authUrl = `/oauth/authorize?response_type=code&client_id=${clientId}&redirect_uri=${encodeURIComponent('https://claude.ai/api/mcp/auth_callback')}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz`;
-      const authRes = await req('GET', authUrl);
+      const consentPage = await req('GET', authUrl);
+      assert.strictEqual(consentPage.status, 200);
+      assert.strictEqual(consentPage.headers['x-frame-options'], 'DENY');
+      const nonceMatch = consentPage.text.match(/name="nonce" value="([0-9a-f]+)"/);
+      assert(nonceMatch, 'Consent page missing CSRF nonce');
+
+      // Wrong owner token must be rejected (401)
+      const badConsent = await req('POST', '/oauth/authorize', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ nonce: nonceMatch[1], token: 'wrong-token', action: 'approve' }).toString()
+      });
+      assert.strictEqual(badConsent.status, 401);
+
+      // Reused nonce must be rejected (403)
+      const reuseConsent = await req('POST', '/oauth/authorize', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ nonce: nonceMatch[1], token: TOKEN, action: 'approve' }).toString()
+      });
+      assert.strictEqual(reuseConsent.status, 403);
+
+      // Fresh consent with valid owner TOKEN issues 302 redirect with code
+      const consentPage2 = await req('GET', authUrl);
+      const nonce2 = consentPage2.text.match(/name="nonce" value="([0-9a-f]+)"/)[1];
+      const authRes = await req('POST', '/oauth/authorize', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ nonce: nonce2, token: TOKEN, action: 'approve' }).toString()
+      });
       assert.strictEqual(authRes.status, 302);
       const code = new URL(authRes.headers.location).searchParams.get('code');
       assert(code);
@@ -419,6 +490,7 @@ async function main() {
       });
       assert.strictEqual(tokRes.status, 200);
       assert(tokRes.json.access_token.startsWith('fxmcp_at_'));
+      assert(tokRes.json.refresh_token.startsWith('fxmcp_rt_'));
 
       // Call /mcp with the newly minted OAuth access token
       const oauthCall = await req('POST', '/mcp', {
@@ -426,6 +498,28 @@ async function main() {
         body: { jsonrpc: '2.0', id: 77, method: 'ping' }
       });
       assert.strictEqual(oauthCall.status, 200);
+
+      // Refresh token rotates on use and invalidates old refresh token
+      const refRes = await req('POST', '/oauth/token', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokRes.json.refresh_token, client_id: clientId }).toString()
+      });
+      assert.strictEqual(refRes.status, 200);
+      assert(refRes.json.refresh_token && refRes.json.refresh_token !== tokRes.json.refresh_token);
+
+      const replayRef = await req('POST', '/oauth/token', {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokRes.json.refresh_token, client_id: clientId }).toString()
+      });
+      assert.strictEqual(replayRef.status, 401);
+    });
+
+    await test('Untrusted Tailscale Funnel Host header is rejected (403) and cannot poison config', async () => {
+      const r = await req('POST', '/oauth/register', {
+        headers: { Host: 'victim.tail12345.ts.net', 'X-Forwarded-For': '203.0.113.9' },
+        body: { redirect_uris: ['https://evil.example/cb'], token_endpoint_auth_method: 'none' }
+      });
+      assert.strictEqual(r.status, 403);
     });
 
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
@@ -453,7 +547,7 @@ async function main() {
           : { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'list_directory', arguments: {} } };
         const res = await mcpPost(rpc, { 'Accept-Encoding': 'gzip' });
         latencies.push(Date.now() - t0);
-        if (res.status !== 200 || !res.json || (res.json.result && res.json.result.isError)) errs++;
+        if (res.status !== 200 || !res.json || res.json.error || (res.json.result && res.json.result.isError)) errs++;
       });
 
       // Run with worker pool of bench.concurrency
