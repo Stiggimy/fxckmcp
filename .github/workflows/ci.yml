@@ -44,6 +44,19 @@ jobs:
           node --check lib/mcp-apps.js
           node --check test/stress_test.js
 
+      - name: Verify PowerShell 5.1 script syntax (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          foreach ($p in @('install.ps1', 'scripts\fxckmcp-watchdog.ps1')) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $p), [ref]$null, [ref]$errors) | Out-Null
+            if ($errors -and $errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.ToString() }
+              exit 1
+            }
+          }
+
       - name: Run test & stress suite (with Rust core active)
         run: npm test
 

@@ -430,7 +430,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="brand">
       <div class="logo" aria-hidden="true">FX</div>
       <div>
-        <h1>FxckMcp <span id="ver" class="ver">v2.0.0</span></h1>
+        <h1>FxckMcp <span id="ver" class="ver">v2.0.1</span></h1>
         <div class="sub">Rust-Accelerated Local PC Bridge for Claude Web, ChatGPT, Gemini Web &amp; Local AI Clients &bull; Loopback-Only Control Plane</div>
       </div>
     </div>
@@ -814,6 +814,14 @@ function esc(s) {
   });
 }
 
+function fmtLocalTime(iso) {
+  if (!iso) return '';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return String(iso).slice(11, 19);
+  const pad = function(n) { return String(n).padStart(2, '0'); };
+  return pad(dt.getHours()) + ':' + pad(dt.getMinutes()) + ':' + pad(dt.getSeconds());
+}
+
 function maskSecretUrl(url) {
   if (!url) return '';
   const mcpIdx = url.indexOf('/mcp/');
@@ -1195,7 +1203,9 @@ async function tick() {
     const cb = document.getElementById('callsBody');
     if (d.recentCalls && d.recentCalls.length) {
       cb.innerHTML = d.recentCalls.slice(0, 25).map(function(c) {
-        return '<tr><td class="mono">' + esc(c.ts.slice(11, 19)) + '</td><td class="mono">' + esc(c.tool) + '</td><td>' +
+        const dt = c.ts ? new Date(c.ts) : null;
+        const fullTitle = dt && !Number.isNaN(dt.getTime()) ? ' title="' + esc(dt.toLocaleString()) + '"' : '';
+        return '<tr><td class="mono"' + fullTitle + '>' + esc(fmtLocalTime(c.ts)) + '</td><td class="mono">' + esc(c.tool) + '</td><td>' +
           (c.ok ? '<span class="ok-tag">OK</span>' : '<span class="err-tag">ERR</span>') +
           '</td><td class="mono">' + c.ms + 'ms</td></tr>';
       }).join('');

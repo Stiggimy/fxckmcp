@@ -123,7 +123,8 @@ function Restart-FxckMcp([string]$reason) {
 
   $launcher = Join-Path $rootDir 'fxckmcp.js'
   $cleanExtra = ($ExtraArgs -replace "(?:^|\s)--port\s+\d+(?=\s|$)", ' ').Trim()
-  $argStr = "`"$launcher`" `"$ProjectDir`" --port $Port $cleanExtra".Trim()
+  $safeProjectDir = if ($ProjectDir -match '^[A-Za-z]:\\$') { $ProjectDir + '\' } else { $ProjectDir.TrimEnd('\') }
+  $argStr = "`"$launcher`" `"$safeProjectDir`" --port $Port $cleanExtra".Trim()
   Start-Process -FilePath $nodeExe -ArgumentList $argStr -WorkingDirectory $rootDir -WindowStyle Hidden
 
   Start-Sleep -Seconds 5

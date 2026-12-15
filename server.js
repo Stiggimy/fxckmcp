@@ -41,7 +41,7 @@ const { detectImageMime, readDocx, writeDocx, editDocxText, readSpreadsheet, wri
 const { checkCommandSafety, createApprovalManager, createToolHistory } = require('./lib/safety');
 const { MCP_APP_MIME, APP_RESOURCES, renderAppHtml } = require('./lib/mcp-apps');
 
-let VERSION = '2.0.0';
+let VERSION = '2.0.1';
 try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}

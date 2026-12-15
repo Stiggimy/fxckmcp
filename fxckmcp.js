@@ -24,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-let VERSION = '2.0.0';
+let VERSION = '2.0.1';
 try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
@@ -279,9 +279,13 @@ function runLogs() {
 }
 
 function escapeVbsArg(s) {
-  // Double quotes for VBScript string literals; avoid trailing backslash before closing quote
+  // Double quotes for VBScript string literals. Keep Windows drive roots (e.g. D:\)
+  // intact by doubling the trailing backslash so CommandLineToArgvW decodes literal D:\,
+  // while trimming redundant trailing backslashes on subdirectories.
   let clean = String(s).replace(/[\r\n]/g, '').replace(/"/g, '""');
-  if (clean.endsWith('\\')) clean = clean.slice(0, -1);
+  if (/^[a-zA-Z]:\\$/.test(clean)) return clean + '\\';
+  while (clean.endsWith('\\') && !/^[a-zA-Z]:\\$/.test(clean)) clean = clean.slice(0, -1);
+  if (/^[a-zA-Z]:\\$/.test(clean)) return clean + '\\';
   return clean;
 }
 

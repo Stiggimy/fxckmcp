@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.1] — 2026-12-15
+
+Patch release fixing Windows PowerShell 5.1 installer compatibility, Windows drive-root autostart escaping, and local-time rendering across the dashboard and MCP Apps.
+
+### Fixed
+- **Windows PowerShell 5.1 installer (`install.ps1`):** Replaced an un-BOM'd UTF-8 em-dash (`—`) with ASCII `-` so PowerShell 5.1's Windows-1252 parser no longer crashes with unterminated-string errors during `irm ... | iex`. Added a Windows PowerShell 5.1 `Parser::ParseFile` gate to CI (`.github/workflows/ci.yml`) and a pure-ASCII regression check to `test/stress_test.js`.
+- **Windows drive-root autostart (`fxckmcp.js`, `scripts/fxckmcp-watchdog.ps1`):** Fixed `escapeVbsArg()` and watchdog `Start-Process` quoting so Windows drive roots like `D:\` double their trailing backslash (`D:\\`) instead of being stripped to `D:` or escaping the closing quote in `CommandLineToArgvW`.
+- **Local-time timestamps (`dashboard.js`, `lib/mcp-apps.js`):** Recent tool-call timestamps in the loopback dashboard (`fmtLocalTime()` with full `toLocaleString()` hover tooltip) and the `ui://fxckmcp/tool-history` MCP App card (`fmtLocalTimestamp()`) now render in local system time instead of raw UTC ISO strings.
+
+---
+
 ## [2.0.0] — 2026-12-15
 
 Major release adding an optional zero-crate Rust acceleration core, 9 new MCP tools (**36 total**), native multimodal images and Office/PDF document processing, interactive process REPLs, MCP Apps inline UI widgets, local `--stdio` transport, non-root Docker sandboxing, and catastrophic-command approval tokens — while keeping **zero npm runtime dependencies** and seamless pure-Node.js fallback.

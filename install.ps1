@@ -49,7 +49,7 @@ if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path $cargoToml
     Write-Host "Note: Rust core build skipped; FxckMcp will run with its pure Node.js engine." -ForegroundColor Yellow
   }
 } else {
-  Write-Host "Note: cargo not found — FxckMcp will run with its pure Node.js engine (install Rust anytime to enable Rust acceleration)." -ForegroundColor Yellow
+  Write-Host "Note: cargo not found - FxckMcp will run with its pure Node.js engine (install Rust anytime to enable Rust acceleration)." -ForegroundColor Yellow
 }
 
 Write-Host "`nFxckMcp installed to: $installDir" -ForegroundColor Green

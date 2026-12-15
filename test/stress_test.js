@@ -241,6 +241,7 @@ async function main() {
       assert(r.text.includes('Claude Web'));
       assert(r.text.includes('ChatGPT'));
       assert(r.text.includes('Gemini / CLI'));
+      assert(r.text.includes('fmtLocalTime(') && !r.text.includes('c.ts.slice(11, 19)'), 'Dashboard should render call timestamps in local time');
       const m = r.text.match(/const ADMIN = '([0-9a-f]{64})'/);
       assert(m, 'Admin secret missing from dashboard HTML');
       adminSecret = m[1];
@@ -1092,10 +1093,23 @@ async function main() {
       assert.strictEqual(stdioRun.status, 0, stdioRun.stderr);
       const stdioLines = stdioRun.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
       assert.strictEqual(stdioLines.length, 4);
-      assert.strictEqual(stdioLines[0].result.serverInfo.version, '2.0.0');
+      assert.strictEqual(stdioLines[0].result.serverInfo.version, require(path.join(ROOT, 'package.json')).version);
       assert(stdioLines[2].result.tools.length >= 35, `Expected >=35 jailed tools in stdio, got ${stdioLines[2].result.tools.length}`);
       assert.strictEqual(stdioLines[3].result.isError, false);
       assert(stdioLines[3].result.content[0].text.includes('log_entry_'));
+
+      // v2.0.1 regressions: install.ps1 pure ASCII (PS 5.1 safe), drive-root VBS escaping, local-time MCP Apps
+      const ps1Raw = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8');
+      assert(!/[^\x00-\x7F]/.test(ps1Raw), 'install.ps1 must remain pure ASCII for Windows PowerShell 5.1 compatibility');
+      const fxSrc = fs.readFileSync(path.join(ROOT, 'fxckmcp.js'), 'utf8');
+      const escMatch = fxSrc.match(/function escapeVbsArg\(s\)\s*\{[\s\S]*?\n\}/);
+      assert(escMatch, 'escapeVbsArg helper not found in fxckmcp.js');
+      const escapeVbsArg = new Function('s', escMatch[0].replace(/^function escapeVbsArg\(s\)\s*\{/, '').replace(/\}$/, ''));
+      assert.strictEqual(escapeVbsArg('D:\\'), 'D:\\\\', 'Drive root must double trailing backslash instead of stripping to D:');
+      assert.strictEqual(escapeVbsArg('C:\\Users\\demo\\'), 'C:\\Users\\demo', 'Subdirectory trailing backslash should trim cleanly');
+      const { renderAppHtml } = require(path.join(ROOT, 'lib', 'mcp-apps'));
+      const histHtml = renderAppHtml('ui://fxckmcp/tool-history', { history: [{ tool: 'read_file', ok: true, ms: 3, ts: '2026-12-15T12:00:00.000Z' }] });
+      assert(histHtml && !histHtml.includes('T12:00:00.000Z'), 'MCP Apps tool-history should format timestamps in local time');
     });
 
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
