@@ -3,13 +3,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.3.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.3.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v2.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v2.0.0"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
-  <img src="https://img.shields.io/badge/Tools-27%20Built--In-38bdf8.svg" alt="27 Built-In Tools">
-  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20SSE%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
+  <img src="https://img.shields.io/badge/Tools-36%20Built--In-38bdf8.svg" alt="36 Built-In Tools">
+  <img src="https://img.shields.io/badge/MCP-HTTP%20%2B%20SSE%20%2B%20Stdio%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
   <a href="#connect-your-web-ai-step-by-step">Connect ChatGPT / Claude / Gemini</a> &bull;
   <a href="#the-local-dashboard">Dashboard Tour</a> &bull;
   <a href="#security-model--quick-preset-modes">Security</a> &bull;
-  <a href="#all-27-built-in-tools--cli-reference">27 Tools &amp; CLI</a> &bull;
+  <a href="#all-36-built-in-tools--cli-reference">36 Tools &amp; CLI</a> &bull;
   <a href="AGENTS.md">AGENTS.md</a>
 </p>
 
@@ -40,7 +40,7 @@ Most people already pay for **ChatGPT**, **Claude**, or **Gemini** in their brow
   ChatGPT / Claude /    --->  Tailscale Funnel (Permanent)  --->  127.0.0.1:9494
   Gemini Web / Stitch         or Cloudflare Quick (Trial)         • Folder Jail ON
                                                                   • Shell OFF by default
-                                                                  • 27 Local PC Tools
+                                                                  • 36 Local PC Tools
                                                                   • Private Dashboard UI
 ```
 
@@ -76,7 +76,7 @@ FxckMcp runs on **Node.js 18 or newer** with **zero external packages**.
 ### Step 2: Download FxckMcp (Pick One Method)
 
 #### Method A — Download ZIP (Easiest if you don't have Git)
-1. Go to **[GitHub Releases (`v1.3.0`)](https://github.com/zackruce/fxckmcp/releases/latest)** and download **Source code (zip)**.
+1. Go to **[GitHub Releases (`v2.0.0`)](https://github.com/zackruce/fxckmcp/releases/latest)** and download **Source code (zip)**.
 2. Unzip it somewhere easy to find — for example `C:\fxckmcp` on Windows or `~/fxckmcp` on macOS/Linux.
 3. Open **PowerShell** / **Terminal** and go into that folder:
    ```bash
@@ -241,10 +241,10 @@ FxckMcp supports two free ways to give your browser AI a secure HTTPS link to yo
 Whenever FxckMcp is running, open **`http://127.0.0.1:9494/`** in your browser. It is **strictly private to your PC** (never accessible over the internet) and organized into 5 clear panels:
 
 1. **3-Step Setup Progress Strip** — Instantly shows whether your Local Server, HTTPS Tunnel, and AI Connection are green.
-2. **Connect Your AI Wizard** — One-click copy for Primary MCP URL, OAuth 2.1 URL, Legacy SSE URL, Localhost URL, plus interactive tabs for **Claude Web**, **ChatGPT**, **Gemini / CLI**, and **Tailscale Setup**, and a one-click Tunnel Mode switcher.
+2. **Connect Your AI Wizard** — One-click copy for Primary MCP URL, OAuth 2.1 URL, Legacy SSE URL, Localhost URL, plus interactive tabs for **Claude Web**, **ChatGPT**, **Gemini / CLI**, **Local Stdio**, and **Tailscale Setup**, and a one-click Tunnel Mode switcher.
 3. **Security Presets & Active Folder** — Switch between **Safe Read-Only**, **Jailed Coding**, and **Full PC Mode** in one click, toggle individual guardrails, or pick a new folder with your native OS folder picker.
-4. **Live Activity & Health Monitor** — Real-time requests/min, p50/p95 latency, gzip bandwidth savings, recent tool calls, active background jobs (with Stop buttons), and 24x7 auto-start status.
-5. **Searchable MCP Tools & System Diagnostics** — Live search and filter all 27 tools (`All`, `Active`, `Read`, `Write`, `Shell`, `Blocked`) plus a one-click **Run Diagnostics** health check for Node.js, Tailscale, Git, Folder Jail, and Auto-Start.
+4. **Live Activity, Approvals & Health Monitor** — Real-time requests/min, p50/p95 latency, Rust Core ops count, gzip bandwidth savings, pending catastrophic-command approvals, recent tool calls, active background jobs (with Stop buttons), and 24x7 auto-start status.
+5. **Searchable MCP Tools & System Diagnostics** — Live search and filter all 36 tools (`All`, `Active`, `Read`, `Write`, `Shell`, `Blocked`) plus a one-click **Run Diagnostics** health check for Node.js, Rust Core, Tailscale, Git, Folder Jail, and Auto-Start.
 
 ---
 
@@ -390,7 +390,7 @@ docker run --rm -p 127.0.0.1:9494:9494 -v "$(pwd):/workspace" fxckmcp:2.0.0
 
 ## Rust Core & Stress-Test Benchmarks
 
-Verified via `cargo test`, `npm test`, and `FXCKMCP_NO_RUST=1 npm test` (33 end-to-end functional, security, OAuth 2.1, SSE, stdio, document, REPL, and high-concurrency tests + 7 Rust unit tests — **100% pass, 0 errors** in both Rust and pure-Node modes):
+Verified via `cargo test`, `npm test`, and `FXCKMCP_NO_RUST=1 npm test` (33 end-to-end functional, security, OAuth 2.1, SSE, stdio, document, REPL, and high-concurrency tests + 8 Rust unit tests — **100% pass, 0 errors** in both Rust and pure-Node modes):
 
 <p align="center">
   <img src="docs/benchmarks.svg" alt="FxckMcp v2.0.0 Rust Core and Stress-Test Benchmarks" width="100%" />
