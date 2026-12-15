@@ -12,7 +12,8 @@
 - `lib/documents.js` — Pure-Node (`zlib` + `Buffer`) native image (PNG/JPEG/GIF/WebP -> MCP `type: "image"`), PDF, DOCX (outline/Markdown/XML edit), and XLSX/XLSM (sheets/range/search/write) engine.
 - `lib/safety.js` — Catastrophic command guard with SHA-256 command-bound one-time approval tokens + rotating `~/.fxckmcp/history.jsonl` context recovery log.
 - `lib/mcp-apps.js` — MCP Apps (`text/html;profile=mcp-app`) inline UI widgets (`ui://fxckmcp/status-card`, `process-monitor`, `tool-history`).
-- `Dockerfile` — Multi-stage Rust + Node 22 non-root sandbox image.
+- `Dockerfile` — Multi-stage Rust + Node 22 non-root sandbox image (`FXCKMCP_HOST=0.0.0.0`).
+- `CHANGELOG.md` & `SECURITY.md` — Full release history (`v1.0.0` -> `v2.0.0`) and security architecture / private vulnerability reporting policy.
 - `scripts/` — Windows `.bat`, PowerShell 24x7 watchdog (`fxckmcp-watchdog.ps1`), and silent `.vbs` launcher.
 - `install.ps1` / `install.sh` — One-line installers for Windows and macOS/Linux.
 - `test/stress_test.js` — End-to-end functional, security, OAuth, SSE, stdio, Rust-core, and high-concurrency stress-test suite (33 tests).

@@ -4,49 +4,68 @@
 
 <p align="center">
   <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v2.0.0-22c55e.svg?logo=github&logoColor=white" alt="Release v2.0.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/actions/workflows/ci.yml"><img src="https://github.com/zackruce/fxckmcp/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
-  <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
+  <img src="https://img.shields.io/badge/Rust%20Core-Zero%20Crates%20(537%20KB)-f97316.svg" alt="Zero-Crate Rust Core">
+  <img src="https://img.shields.io/badge/npm%20Deps-Zero-22d3ee.svg" alt="Zero npm Dependencies">
   <img src="https://img.shields.io/badge/Tools-36%20Built--In-38bdf8.svg" alt="36 Built-In Tools">
-  <img src="https://img.shields.io/badge/MCP-HTTP%20%2B%20SSE%20%2B%20Stdio%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
+  <img src="https://img.shields.io/badge/MCP-HTTP%20%2B%20SSE%20%2B%20Stdio%20%2B%20Apps%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
 </p>
 
 <p align="center">
+  <a href="#whats-new-in-v200">What's New in v2.0.0</a> &bull;
   <a href="#how-it-works-in-10-seconds">How It Works</a> &bull;
   <a href="#complete-beginner-setup-guide-no-local-ai-needed">Beginner Setup</a> &bull;
-  <a href="#tailscale-funnel-vs-cloudflare-quick-tunnel">Tailscale vs. Cloudflare</a> &bull;
-  <a href="#connect-your-web-ai-step-by-step">Connect ChatGPT / Claude / Gemini</a> &bull;
-  <a href="#the-local-dashboard">Dashboard Tour</a> &bull;
+  <a href="#connect-your-web-ai-step-by-step">Connect Web &amp; Desktop AIs</a> &bull;
+  <a href="#the-local-dashboard">Dashboard</a> &bull;
   <a href="#security-model--quick-preset-modes">Security</a> &bull;
   <a href="#all-36-built-in-tools--cli-reference">36 Tools &amp; CLI</a> &bull;
-  <a href="AGENTS.md">AGENTS.md</a>
+  <a href="#rust-core--stress-test-benchmarks">Benchmarks</a> &bull;
+  <a href="CHANGELOG.md">Changelog</a> &bull;
+  <a href="SECURITY.md">Security Policy</a>
 </p>
 
 # FxckMcp
 
-**Give ChatGPT, Claude Web, and Gemini Web / Stitch safe, instant access to your PC — without installing Claude Code, Codex, or a heavy AI IDE.**
+**Give ChatGPT, Claude Web, Gemini Web / Stitch, and local desktop AI clients (Claude Desktop, Cursor, Windsurf) safe, Rust-accelerated access to your PC — with zero npm packages and zero external Rust crates.**
 
-Most people already pay for **ChatGPT**, **Claude**, or **Gemini** in their browser. You shouldn't need another CLI subscription, a complicated IDE setup, or 400 npm packages just to let your browser AI read your files, edit code, inspect `git diff`, or run tests on your computer.
+Most people already pay for **ChatGPT**, **Claude**, or **Gemini** in their browser. You shouldn't need another CLI subscription, a complicated IDE setup, or 400 npm packages just to let your AI read files, inspect screenshots/PDFs/DOCX/XLSX, edit code, interact with live REPLs, check `git diff`, or run tests on your computer.
 
-**FxckMcp** is a single, **zero-dependency** Node.js bridge with a built-in dark-mode dashboard. Install it in 2 minutes, paste one secure link into your browser AI, and you're done.
+**FxckMcp v2.0.0** pairs a **zero-dependency Node.js MCP server** with an optional **zero-crate Rust acceleration core (~537 KB)** and a private dark-mode loopback dashboard. Install it in 2 minutes, paste one secure link into your browser AI (or run `--stdio` locally), and you're done.
+
+---
+
+## What's New in v2.0.0
+
+| Upgrade | What You Get |
+| :--- | :--- |
+| **Zero-Crate Rust Acceleration Core (`rust-core/`)** | Pure `std`-only persistent NDJSON engine (`fxckmcp-core`, ~537 KB) delivering **7.2x faster 10 MB log tailing**, **3.6x faster fuzzy edit hints**, **3.4x faster parallel search**, and **100% ReDoS-immune Thompson NFA regex** — with automatic crash/timeout recovery and zero-friction pure-Node.js fallback (`FXCKMCP_NO_RUST=1`). |
+| **Native Multimodal Images & Office/PDF Engine (`lib/documents.js`)** | `read_file`, `read_files`, and `fetch_url` return native MCP `type: "image"` blocks for `PNG`/`JPEG`/`GIF`/`WebP`. New `read_document` & `write_document` tools read, create, and edit **PDF**, **DOCX** (Markdown, headings outline, XML text patch), and **XLSX/XLSM** (sheets, `r:id` resolution, ranges, search, generation) with **zero external dependencies** and ZIP/PDF-bomb output limits. |
+| **Smarter Edits & Negative-Line Tailing** | `edit_file` & `multi_edit_file` preserve `CRLF`/`LF` line endings automatically; `edit_file` adds `expected_replacements` + Rust Levenshtein closest-match hints on miss; `read_file` supports negative `start_line` (e.g. `-50`) for instant 64 KB reverse-chunk tailing. |
+| **Streaming Search & Interactive REPLs** | Paginated codebase search (`start_search` / `get_more_search_results` / `stop_search`), interactive stdin/stdout REPL control with prompt detection (`interact_with_process`), and cross-platform OS process tools (`list_processes`, `kill_process`). |
+| **Catastrophic Command Guard + Approval Tokens (`lib/safety.js`)** | Even when Shell is ON, destructive commands (`rm -rf/-fr /`, drive-root deletes, `mkfs`/`format`, raw `dd`, `shutdown`, `curl \| sh`, `iwr \| iex`) are blocked until the local owner clicks **Approve** in the loopback dashboard to mint a single-use, SHA-256 command-bound `approval_token` (supported by both `execute_command` and `start_job`). |
+| **Local `--stdio`, Non-Root Docker & MCP Apps** | Zero-network `fxckmcp . --stdio` for Claude Desktop / Cursor / Windsurf, multi-stage non-root `Dockerfile` (`FXCKMCP_HOST=0.0.0.0`), cross-chat history (`get_recent_tool_calls`), and 3 inline **MCP Apps** cards (`ui://fxckmcp/status-card`, `process-monitor`, `tool-history`). |
+
+See the full release history in **[`CHANGELOG.md`](CHANGELOG.md)**.
 
 ---
 
 ## How It Works (In 10 Seconds)
 
 ```text
-  [ Your Browser AI ]         [ Encrypted HTTPS Tunnel ]         [ Your PC (FxckMcp) ]
-  ChatGPT / Claude /    --->  Tailscale Funnel (Permanent)  --->  127.0.0.1:9494
-  Gemini Web / Stitch         or Cloudflare Quick (Trial)         • Folder Jail ON
-                                                                  • Shell OFF by default
-                                                                  • 36 Local PC Tools
-                                                                  • Private Dashboard UI
+  [ Web & Desktop AIs ]       [ Tunnel or Local Pipe ]           [ Your PC (FxckMcp v2.0.0) ]
+  ChatGPT / Claude /    --->  Tailscale Funnel (Permanent)  --->  127.0.0.1:9494 (or --stdio)
+  Gemini Web / Stitch         Cloudflare Quick (Trial)            • Rust Core (0 crates) + Node
+  Claude Desktop/Cursor       or --stdio / Docker Sandbox         • Folder Jail + Approval Tokens
+                                                                  • 36 Local PC Tools + MCP Apps
+                                                                  • Private Loopback Dashboard
 ```
 
-1. **You run FxckMcp on your PC** (one lightweight Node.js process, zero npm packages).
-2. **A free HTTPS tunnel** (Tailscale Funnel or Cloudflare Quick) gives your PC a private, token-protected `https://.../mcp/<token>` URL so cloud AIs can talk to it safely.
-3. **You paste that URL into ChatGPT, Claude, or Gemini Web / Stitch.** Now your AI can read/edit files, search your project, check Git history, and (optionally) run commands — all controlled from your private local dashboard at `http://127.0.0.1:9494/`.
+1. **You run FxckMcp on your PC** (zero npm dependencies + optional zero-crate Rust core for native speed).
+2. **Connect remotely or locally:** Use a free **Tailscale Funnel** / **Cloudflare Quick** HTTPS URL for browser AIs, or `--stdio` / Docker for local desktop AI clients.
+3. **Control everything privately:** Manage security presets, active folder, pending command approvals, live metrics, and diagnostics from `http://127.0.0.1:9494/`.
 
 <p align="center">
   <img src="docs/architecture.svg" alt="FxckMcp Architecture and Security Boundary" width="100%" />
@@ -217,6 +236,28 @@ Add this to `~/.gemini/settings.json` (works with either your Localhost URL or y
 
 </details>
 
+<details>
+<summary><strong>⚡ 4. Claude Desktop / Cursor / Windsurf / VS Code (Local <code>--stdio</code>, Zero Network)</strong></summary>
+
+<br />
+
+Run FxckMcp directly over `stdin`/`stdout` with zero open ports, Rust acceleration, and Folder Jail enforced. You can also copy this pre-filled snippet from the **Local Stdio** tab inside the dashboard:
+
+```json
+{
+  "mcpServers": {
+    "fxckmcp": {
+      "command": "node",
+      "args": ["/path/to/fxckmcp/server.js", "--stdio", "/path/to/your/project"]
+    }
+  }
+}
+```
+
+Pass `--enable-shell` or `--read-only` in `args` to customize permissions per workspace.
+
+</details>
+
 ---
 
 ## Tailscale Funnel vs. Cloudflare Quick Tunnel
@@ -287,10 +328,13 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 
 - **Loopback-Only Dashboard:** `/` and `/api/*` reject any request with tunnel/proxy headers (`X-Forwarded-For`, `CF-Ray`, `Tailscale-User-Login`) and require a per-process 256-bit `x-fxckmcp-admin` secret.
 - **Strict Nonce CSP:** The dashboard enforces a per-request cryptographic nonce CSP with zero inline event handlers and zero external scripts/fonts.
-- **Symlink & Null-Byte Jail:** `resolveInProject()` resolves real paths and blocks `../`, absolute escapes, symlinks pointing outside the project, and null bytes.
-- **Git Internal Write Guard:** When shell is disabled, writes to `.git/*`, `.gitmodules`, and `.gitattributes` (case-insensitive across all platforms) are blocked to prevent command-execution smuggling.
-- **SSRF Protection:** `fetch_url` only allows `https://` and blocks localhost, private RFC1918 IPv4, Tailscale CGNAT, link-local (`169.254.x.x`), and private IPv6 after DNS resolution.
-- **Browser Hardening:** Blocks Private Network Access (PNA) preflights, DNS-rebinding `Host` headers, and cross-site loopback POSTs.
+- **Symlink, Null-Byte & Nested `.git` Jail:** `resolveInProject()` enforces realpath containment and blocks `../`, absolute escapes, symlinks pointing outside the project (including inside Rust `directory_tree` and `walk_files`), null bytes, and edits/deletes/moves targeting `.git/*`, nested `.git` repos, `.gitmodules`, or `.gitattributes` while shell is OFF.
+- **Catastrophic Command Guard + Approval Tokens:** Even when Shell is ON, destructive shell patterns (`rm -rf/-fr /|~`, drive-root deletes, `mkfs`/`format`, raw `dd`, `shutdown`/`reboot`, `curl|wget ... | [sudo] sh`, `iwr|irm | iex`, fork bombs) are blocked unless paired with a single-use, SHA-256 command-bound `approval_token` granted in the local dashboard.
+- **ReDoS & Document Bomb Protection:** Rust `search_files` runs a guaranteed linear-time Thompson NFA regex engine (with nested-quantifier rejection in Node fallback); OOXML/PDF parsers enforce `maxOutputLength` decompression caps against ZIP/PDF bombs.
+- **SSRF & OAuth 2.1 Hardening:** `fetch_url` enforces `https://`, a 25s total deadline across redirects, and blocks private/loopback/CGNAT/link-local IPs after DNS resolution. OAuth enforces `S256`-only PKCE, owner-token consent, refresh-token rotation, and rate limits.
+- **Browser Hardening & Non-Root Docker:** Blocks Private Network Access (PNA) preflights, DNS-rebinding `Host` headers, cross-site loopback POSTs, and oversized JSON-RPC batches (`>32`). Optional multi-stage `Dockerfile` runs as unprivileged user `fxckmcp` (`uid 10001`).
+
+See **[`SECURITY.md`](SECURITY.md)** for full details and vulnerability reporting.
 
 </details>
 
@@ -434,6 +478,12 @@ Most coding and document tasks only need file reads, searches, and edits. Keepin
 </details>
 
 <details>
+<summary><strong>Do I need Rust installed to use FxckMcp v2.0.0?</strong></summary>
+
+No. Rust is 100% optional. If `cargo` is present during install (or when you run `npm run build:rust`), FxckMcp compiles its 537 KB zero-crate Rust acceleration core automatically. Otherwise, every single one of the 36 tools runs seamlessly in pure Node.js (you can also force pure-Node mode anytime with `FXCKMCP_NO_RUST=1`).
+</details>
+
+<details>
 <summary><strong>Why did my Cloudflare URL stop working after I restarted my PC?</strong></summary>
 
 Cloudflare Quick Tunnels generate a brand-new random `*.trycloudflare.com` URL on every launch. Switch to **Tailscale Funnel** (`--funnel`) for one permanent URL that survives restarts forever.
@@ -441,6 +491,8 @@ Cloudflare Quick Tunnels generate a brand-new random `*.trycloudflare.com` URL o
 
 ---
 
-## License
+## Changelog & License
 
-MIT License — see [LICENSE](LICENSE).
+- **Release History:** See **[`CHANGELOG.md`](CHANGELOG.md)** and **[GitHub Releases](https://github.com/zackruce/fxckmcp/releases)**.
+- **Security Policy:** See **[`SECURITY.md`](SECURITY.md)**.
+- **License:** MIT License — see [LICENSE](LICENSE).

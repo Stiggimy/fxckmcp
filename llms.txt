@@ -11,6 +11,8 @@
 - CLI Launcher & Doctor: https://github.com/zackruce/fxckmcp/blob/main/fxckmcp.js
 - Dashboard UI: https://github.com/zackruce/fxckmcp/blob/main/dashboard.js
 - Automated Test & Stress Suite: https://github.com/zackruce/fxckmcp/blob/main/test/stress_test.js
+- Release Changelog: `CHANGELOG.md`
+- Security Policy: `SECURITY.md`
 
 ## What FxckMcp v2.0.0 Solves
 Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for heavy IDE agents just to let their AI read files, inspect screenshots/PDFs/DOCX/XLSX, edit code, interact with REPLs, check git diffs, or run tests on their own PC. FxckMcp v2.0.0 combines a zero-dependency Node.js server with an optional zero-crate Rust acceleration core (`fxckmcp-core`, 537 KB) to expose 36 local PC tools + 3 MCP App UI resources over Streamable HTTP (`/mcp`), legacy SSE (`/sse`), local `--stdio`, and OAuth 2.1 + PKCE.
