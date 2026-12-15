@@ -39,6 +39,19 @@ if (Test-Path (Join-Path $installDir '.git')) {
   }
 }
 
+$cargoToml = Join-Path $installDir 'rust-core\Cargo.toml'
+if ((Get-Command cargo -ErrorAction SilentlyContinue) -and (Test-Path $cargoToml)) {
+  Write-Host "Building optional zero-crate Rust acceleration core..." -ForegroundColor Cyan
+  & cargo build --release --manifest-path $cargoToml
+  if ($LASTEXITCODE -eq 0) {
+    Write-Host "Rust acceleration core built." -ForegroundColor Green
+  } else {
+    Write-Host "Note: Rust core build skipped; FxckMcp will run with its pure Node.js engine." -ForegroundColor Yellow
+  }
+} else {
+  Write-Host "Note: cargo not found — FxckMcp will run with its pure Node.js engine (install Rust anytime to enable Rust acceleration)." -ForegroundColor Yellow
+}
+
 Write-Host "`nFxckMcp installed to: $installDir" -ForegroundColor Green
 Write-Host "Next steps:"
 Write-Host "  1. Run diagnostics:   node `"$installDir\fxckmcp.js`" doctor"

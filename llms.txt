@@ -1,22 +1,28 @@
 # FxckMcp
 
-> Give Claude Web, ChatGPT, and Gemini Web safe, zero-friction access to your PC over MCP — no CLI agent or IDE required. Zero dependencies.
+> Give Claude Web, ChatGPT, Gemini Web, and local desktop AI clients safe, Rust-accelerated access to your PC over MCP — zero npm dependencies, zero Cargo crates.
 
 ## Key Links
 - Repository: https://github.com/zackruce/fxckmcp
 - Main README: https://github.com/zackruce/fxckmcp/blob/main/README.md
 - Server Implementation: https://github.com/zackruce/fxckmcp/blob/main/server.js
+- Rust Acceleration Core: https://github.com/zackruce/fxckmcp/tree/main/rust-core
+- Modular Node Engines: https://github.com/zackruce/fxckmcp/tree/main/lib
 - CLI Launcher & Doctor: https://github.com/zackruce/fxckmcp/blob/main/fxckmcp.js
 - Dashboard UI: https://github.com/zackruce/fxckmcp/blob/main/dashboard.js
 - Automated Test & Stress Suite: https://github.com/zackruce/fxckmcp/blob/main/test/stress_test.js
 
-## What FxckMcp Solves
-Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for Claude Code, Codex, or heavy IDE agents just to let their AI read files, edit code, check git diffs, or run tests on their own PC. FxckMcp is a single zero-dependency Node.js server that exposes 27 local PC tools over Model Context Protocol (Streamable HTTP `/mcp`, legacy `/sse` + `/messages`, and OAuth 2.1 + PKCE) with a dark-mode local dashboard, security presets, and 24x7 headless boot startup.
+## What FxckMcp v2.0.0 Solves
+Most people use Claude, ChatGPT, or Gemini in their browser and do not want to install or pay separately for heavy IDE agents just to let their AI read files, inspect screenshots/PDFs/DOCX/XLSX, edit code, interact with REPLs, check git diffs, or run tests on their own PC. FxckMcp v2.0.0 combines a zero-dependency Node.js server with an optional zero-crate Rust acceleration core (`fxckmcp-core`, 537 KB) to expose 36 local PC tools + 3 MCP App UI resources over Streamable HTTP (`/mcp`), legacy SSE (`/sse`), local `--stdio`, and OAuth 2.1 + PKCE.
 
 ## Core Features
-- 27 built-in tools: `read_file`, `read_files`, `write_file`, `write_files`, `edit_file`, `multi_edit_file`, `delete_file`, `move_file`, `list_directory`, `directory_tree`, `find_files`, `search_files` (with regex, case-insensitive, glob filter & context lines), `get_file_info`, `execute_command`, `start_job`, `job_status`, `stop_job`, `list_jobs`, `git_status`, `git_diff`, `git_log`, `git_blame`, `git_show`, `git_branches`, `fetch_url`, `get_current_project`, `set_project`.
-- Beginner-friendly local dashboard (`http://127.0.0.1:9494/`): 3-step setup checklist, multi-endpoint copy panel (Token-in-URL, OAuth 2.1, SSE, Localhost), interactive Connect Your AI wizard (Claude Web, ChatGPT, Gemini Web / Stitch / CLI, Tailscale Funnel setup), one-click security presets, category-filterable tool catalog, and live system diagnostics (`GET /api/diagnostics`).
-- Tunnel support: Tailscale Funnel (recommended permanent URL forever, zero bot-blocking) and Cloudflare Quick Tunnel (zero-account instant trial, temporary URL).
-- Security guardrails: Folder jail (symlink + null-byte hardened), Shell OFF by default, Read-Only mode, SSRF protection, loopback-only dashboard control plane with strict nonce CSP, browser PNA/DNS-rebinding protection.
-- Performance: Gzip compression (91% reduction on large payloads), TCP_NODELAY, 55s shell timeout (prevents Gemini Web 60s DEADLINE_EXCEEDED), 50 MB body limit, 1,791 req/s stress-tested throughput with 0 errors.
-- CLI: `fxckmcp doctor`, `fxckmcp status`, `fxckmcp url`, `fxckmcp tools`, `fxckmcp logs`, `fxckmcp install-autostart`, `fxckmcp uninstall-autostart`.
+- 36 built-in tools:
+  - Files & Search: `read_file` (images/PDF/DOCX/XLSX + negative `start_line` reverse tailing), `read_files`, `write_file`, `write_files`, `edit_file` (CRLF/LF preservation, `expected_replacements`, Rust fuzzy Levenshtein hints), `multi_edit_file`, `delete_file`, `move_file`, `list_directory`, `directory_tree`, `find_files`, `search_files` (Rust parallel + ReDoS-proof Thompson NFA regex), `start_search`, `get_more_search_results`, `stop_search`, `get_file_info`.
+  - Native Documents: `read_document`, `write_document` (PDF, DOCX outline/Markdown/XML edit, XLSX/XLSM sheets/range/search/write — zero external packages).
+  - Interactive Processes & Shell: `execute_command` (catastrophic command guard + one-time owner approval tokens), `start_job`, `interact_with_process` (stdin/stdout REPL + prompt detection), `job_status`, `stop_job`, `list_jobs`, `list_processes`, `kill_process`.
+  - Git (zero-shell): `git_status`, `git_diff`, `git_log`, `git_blame`, `git_show`, `git_branches`.
+  - Web, Context & Workspace: `fetch_url` (SSRF-hardened, 25s deadline, native image support), `get_recent_tool_calls` (cross-chat JSONL history), `get_current_project`, `set_project`.
+- MCP Apps (`text/html;profile=mcp-app`): `ui://fxckmcp/status-card`, `ui://fxckmcp/process-monitor`, `ui://fxckmcp/tool-history`.
+- Rust Core speedups (500-file repo + 10 MB log): 7.2x faster 10 MB log tailing (12.2 ms vs 87.2 ms), 3.6x faster fuzzy edit diffing (20.7 ms vs 74.0 ms), 3.4x faster 500-file search (10.7 ms vs 36.2 ms), 2.9x faster glob find (3.5 ms vs 10.2 ms), plus 100% ReDoS immunity.
+- Security: Folder jail (symlink + null-byte + nested `.git` guard), Shell OFF by default, Read-Only mode, catastrophic command one-time approval tokens, SSRF protection, loopback-only dashboard with strict nonce CSP, browser PNA/DNS-rebinding protection, Docker non-root sandbox.
+- CLI: `fxckmcp [folder] [--funnel|--cloudflare|--no-tunnel|--stdio]`, `doctor`, `status`, `url`, `tools`, `logs`, `install-autostart`, `uninstall-autostart`.

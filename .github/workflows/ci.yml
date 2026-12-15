@@ -25,14 +25,31 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
+      - name: Setup Rust (optional acceleration core)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test & build Rust core
+        run: |
+          cargo test --manifest-path rust-core/Cargo.toml
+          cargo build --release --manifest-path rust-core/Cargo.toml
+
       - name: Syntax check
         run: |
           node --check server.js
           node --check fxckmcp.js
           node --check dashboard.js
+          node --check lib/rust-bridge.js
+          node --check lib/documents.js
+          node --check lib/safety.js
+          node --check lib/mcp-apps.js
           node --check test/stress_test.js
 
-      - name: Run test & stress suite
+      - name: Run test & stress suite (with Rust core active)
+        run: npm test
+
+      - name: Run test suite in pure Node.js fallback mode
+        env:
+          FXCKMCP_NO_RUST: "1"
         run: npm test
 
       - name: Verify npm package allowlist

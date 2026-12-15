@@ -430,15 +430,16 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="brand">
       <div class="logo" aria-hidden="true">FX</div>
       <div>
-        <h1>FxckMcp <span id="ver" class="ver">v1.3.0</span></h1>
-        <div class="sub">Local PC Bridge for Claude Web, ChatGPT, Gemini Web &amp; Stitch &bull; Loopback-Only Control Plane</div>
+        <h1>FxckMcp <span id="ver" class="ver">v2.0.0</span></h1>
+        <div class="sub">Rust-Accelerated Local PC Bridge for Claude Web, ChatGPT, Gemini Web &amp; Local AI Clients &bull; Loopback-Only Control Plane</div>
       </div>
     </div>
     <div class="status-pills">
       <span class="pill"><span id="statusDot" class="dot"></span><span id="statusText">Online</span></span>
+      <span class="pill" id="rustPill">Engine: Checking...</span>
       <span class="pill" id="modePill">Mode: Safe</span>
       <span class="pill" id="uptimePill">Uptime: 0s</span>
-      <span class="pill" id="toolsPill">27 Tools</span>
+      <span class="pill" id="toolsPill">36 Tools</span>
     </div>
   </header>
 
@@ -450,7 +451,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       <a class="nav-link" href="#sec-tools">4. MCP Tools</a>
       <a class="nav-link" href="#sec-diagnostics">5. Diagnostics</a>
     </div>
-    <span class="nav-meta" id="runtimeMeta">127.0.0.1:9494 &bull; Zero Dependencies</span>
+    <span class="nav-meta" id="runtimeMeta">127.0.0.1:9494 &bull; Zero npm Dependencies</span>
   </nav>
 
   <!-- Beginner 3-Step Setup Progress Strip -->
@@ -519,6 +520,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         <button type="button" class="tab active" role="tab" id="tabBtn-claude" aria-selected="true" aria-controls="tab-claude" data-tab="claude"><span class="tab-dot claude"></span>Claude Web</button>
         <button type="button" class="tab" role="tab" id="tabBtn-chatgpt" aria-selected="false" aria-controls="tab-chatgpt" data-tab="chatgpt"><span class="tab-dot chatgpt"></span>ChatGPT</button>
         <button type="button" class="tab" role="tab" id="tabBtn-gemini" aria-selected="false" aria-controls="tab-gemini" data-tab="gemini"><span class="tab-dot gemini"></span>Gemini / CLI</button>
+        <button type="button" class="tab" role="tab" id="tabBtn-stdio" aria-selected="false" aria-controls="tab-stdio" data-tab="stdio"><span class="tab-dot funnel"></span>Local Stdio</button>
         <button type="button" class="tab" role="tab" id="tabBtn-funnel" aria-selected="false" aria-controls="tab-funnel" data-tab="funnel"><span class="tab-dot funnel"></span>Tailscale Setup</button>
       </div>
 
@@ -567,6 +569,18 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
             <button type="button" class="sm" id="btnCopyGeminiJson">Copy JSON</button>
           </div>
           <pre id="geminiSnippet">{ "mcpServers": { "fxckmcp": { "httpUrl": "Waiting for URL..." } } }</pre>
+        </div>
+      </div>
+
+      <!-- Local Stdio Config (Claude Desktop / Cursor / Windsurf / VS Code) -->
+      <div id="tab-stdio" class="tab-panel" role="tabpanel" aria-labelledby="tabBtn-stdio" hidden>
+        <div class="guide-note"><strong>Zero-network Local Stdio mode</strong> for <strong>Claude Desktop</strong>, <strong>Cursor</strong>, <strong>Windsurf</strong>, and <strong>VS Code</strong>. Runs directly over stdin/stdout with Rust acceleration and Folder Jail enforced.</div>
+        <div class="snippet-box">
+          <div class="snippet-head">
+            <span>claude_desktop_config.json / mcp.json</span>
+            <button type="button" class="sm" id="btnCopyStdioJson">Copy Stdio JSON</button>
+          </div>
+          <pre id="stdioSnippet">{ "mcpServers": { "fxckmcp": { "command": "node", "args": ["server.js", "--stdio"] } } }</pre>
         </div>
       </div>
 
@@ -726,6 +740,12 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
       <div>
         <div class="card-head compact">
+          <h2>Pending Command Approvals</h2>
+        </div>
+        <div id="approvalsBox" class="jobs-box">
+          <div class="empty">No blocked commands awaiting approval.</div>
+        </div>
+        <div class="card-head compact">
           <h2>Background Jobs &amp; 24x7 Setup</h2>
         </div>
         <div id="jobsBox" class="jobs-box">
@@ -862,9 +882,10 @@ function copyText(text, btn) {
 }
 
 function selectTab(name) {
-  ['claude', 'chatgpt', 'gemini', 'funnel'].forEach(function(k) {
+  ['claude', 'chatgpt', 'gemini', 'stdio', 'funnel'].forEach(function(k) {
     const panel = document.getElementById('tab-' + k);
     const tabBtn = document.getElementById('tabBtn-' + k);
+    if (!panel || !tabBtn) return;
     const active = k === name;
     panel.hidden = !active;
     tabBtn.classList.toggle('active', active);
@@ -1180,6 +1201,32 @@ async function tick() {
       }).join('');
     }
 
+    const rustPill = document.getElementById('rustPill');
+    if (rustPill) {
+      rustPill.textContent = d.rust && d.rust.available
+        ? 'Rust Core: Active (' + (d.rust.callsOk || 0) + ' ops)'
+        : 'Engine: Pure Node.js';
+    }
+    if (d.stdioConfig) {
+      const sEl = document.getElementById('stdioSnippet');
+      if (sEl) sEl.textContent = JSON.stringify(d.stdioConfig, null, 2);
+    }
+
+    const ab = document.getElementById('approvalsBox');
+    if (ab) {
+      if (d.pendingApprovals && d.pendingApprovals.length) {
+        ab.innerHTML = d.pendingApprovals.map(function(a) {
+          return '<div class="job-row">' +
+            '<div class="job-meta"><strong>' + esc(a.id) + '</strong> ' + esc(a.command) + '<br><span class="hint">' + esc(a.reason) + '</span></div>' +
+            '<div><button type="button" class="primary sm" data-approve-id="' + esc(a.id) + '">Approve</button> ' +
+            '<button type="button" class="danger sm" data-deny-id="' + esc(a.id) + '">Deny</button></div>' +
+            '</div>';
+        }).join('');
+      } else {
+        ab.innerHTML = '<div class="empty">No blocked commands awaiting approval.</div>';
+      }
+    }
+
     const jb = document.getElementById('jobsBox');
     if (d.jobs && d.jobs.length) {
       jb.innerHTML = d.jobs.slice(-6).reverse().map(function(j) {
@@ -1225,6 +1272,9 @@ document.getElementById('btnCopyGeminiJson').addEventListener('click', function(
   const url = rawMcpUrl || rawLocalMcpUrl || '';
   if (!url) return toast('URL not ready yet', true);
   copyText(JSON.stringify({ mcpServers: { fxckmcp: { httpUrl: url } } }, null, 2), this);
+});
+document.getElementById('btnCopyStdioJson').addEventListener('click', function() {
+  copyText(document.getElementById('stdioSnippet').textContent.trim(), this);
 });
 document.getElementById('btnCopyFunnelCmd').addEventListener('click', function() {
   copyText(document.getElementById('funnelCmd').textContent.trim(), this);
@@ -1272,6 +1322,27 @@ document.getElementById('recentProjects').addEventListener('click', function(eve
 document.getElementById('jobsBox').addEventListener('click', function(event) {
   const btn = event.target.closest('button[data-stop-job]');
   if (btn) stopJob(btn.getAttribute('data-stop-job'));
+});
+document.getElementById('approvalsBox').addEventListener('click', async function(event) {
+  const approveBtn = event.target.closest('button[data-approve-id]');
+  if (approveBtn) {
+    const id = approveBtn.getAttribute('data-approve-id');
+    try {
+      const r = await api('/api/approve-command', { id: id });
+      if (r.success && r.token) {
+        copyText(r.token, approveBtn);
+        toast('Approved! One-time token copied to clipboard.');
+      } else toast(r.error || 'Approve failed', true);
+    } catch (e) { toast('Approve failed: ' + e.message, true); }
+    tick();
+    return;
+  }
+  const denyBtn = event.target.closest('button[data-deny-id]');
+  if (denyBtn) {
+    const id = denyBtn.getAttribute('data-deny-id');
+    try { await api('/api/deny-command', { id: id }); toast('Denied ' + id); } catch {}
+    tick();
+  }
 });
 document.getElementById('toolFilter').addEventListener('input', renderTools);
 document.querySelectorAll('.filter-pill[data-kind]').forEach(function(btn) {

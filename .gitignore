@@ -7,3 +7,5 @@ logs/
 Thumbs.db
 test/.tmp-*/
 test/benchmark-results.json
+rust-core/target/
+bin/

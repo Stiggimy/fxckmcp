@@ -296,59 +296,76 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 
 ---
 
-## All 27 Built-In Tools & CLI Reference
+## All 36 Built-In Tools & CLI Reference
 
 <details>
-<summary><strong>🧰 Expand All 27 Built-In PC Tools</strong></summary>
+<summary><strong>🧰 Expand All 36 Built-In PC Tools</strong></summary>
 
 <br />
 
 | Category | Tool | Description |
 | :--- | :--- | :--- |
-| **Files** | `read_file` | Read UTF-8 text file with line numbers + optional `start_line`/`end_line` slicing |
-| | `read_files` | Batch-read multiple files in a single round-trip |
+| **Files & Media** | `read_file` | Read UTF-8 text (with `start_line`/`end_line` or negative reverse-tail), native PNG/JPEG/GIF/WebP images (`type: "image"`), or auto-extract PDF/DOCX/XLSX |
+| | `read_files` | Batch-read multiple text files and/or images in a single round-trip |
 | | `write_file` | Create or overwrite a text file (blocked in Read-Only mode) |
 | | `write_files` | Batch-write multiple files in one call |
-| | `edit_file` | Exact unique snippet replacement (safe diff-style edits) |
-| | `multi_edit_file` | Atomic multi-hunk file editor (validates all edits before writing so files are never left half-edited) |
-| | `delete_file` | Delete a jailed file or folder (respects Read-Only & git internal guard) |
-| | `move_file` | Move or rename a jailed file or folder (respects Read-Only & git internal guard) |
+| | `edit_file` | Smart snippet replacement with CRLF/LF preservation, `expected_replacements`, and Rust fuzzy Levenshtein closest-match hints on miss |
+| | `multi_edit_file` | Atomic multi-hunk file editor with CRLF/LF preservation |
+| | `delete_file` | Delete a jailed file or folder (respects Read-Only & nested `.git` guard) |
+| | `move_file` | Move or rename a jailed file or folder (respects Read-Only & nested `.git` guard) |
 | | `list_directory` | List files and folders with byte sizes |
-| | `directory_tree` | Compact depth-limited ASCII project tree (skips `node_modules`/`.git`) |
-| | `find_files` | Glob/pattern file finder (`*.js`, `src/**/*.ts`, etc.) |
-| | `search_files` | Fast project-wide search with optional `regex`, `case_insensitive`, `file_pattern` glob, and `context_lines` |
+| | `directory_tree` | Compact depth-limited ASCII project tree (Rust-accelerated) |
+| | `find_files` | Fast glob/pattern file finder (`*.js`, `src/**/*.ts`, Rust-accelerated) |
+| | `search_files` | Parallel Rust search with ReDoS-proof Thompson NFA `regex`, `case_insensitive`, `file_pattern`, and `context_lines` |
+| | `start_search` | Start a paginated streaming search session (`search_id` + first page) |
+| | `get_more_search_results` | Page through results of an active `search_id` |
+| | `stop_search` | Release memory for an active search session |
 | | `get_file_info` | File size, type, and ISO timestamps |
-| **Git** | `git_status` | Safe `git status --short --branch` (no shell, anti-hook flags) |
+| **Documents** | `read_document` | Native PDF text extraction, DOCX Markdown/outline, and XLSX/XLSM sheet/range/search (zero external packages) |
+| | `write_document` | Create DOCX from Markdown, patch DOCX XML (`old_text`/`new_text`), generate XLSX from sheets JSON, or generate PDF |
+| **Git (No Shell)** | `git_status` | Safe `git status --short --branch` (anti-hook flags) |
 | | `git_diff` | Safe `git diff` for the repo or a single jailed path |
 | | `git_log` | Recent commit history with optional `path`, `limit`, and `since` filters |
 | | `git_blame` | Line-range `git blame` on a jailed file (`start_line`/`end_line`) |
 | | `git_show` | Safe commit/ref inspection (defaults to `HEAD`; supports `stat_only: true`) |
 | | `git_branches` | List local (or `all: true` remote) branches with latest commit & upstream tracking |
-| **Shell** | `execute_command` | Run a command (opt-in; 55s max timeout; truncated to protect chat stream) |
-| **Jobs** | `start_job` | Start a long-running background process (dev server, watcher) |
-| | `job_status` | Inspect job status, exit code, and trailing logs |
-| | `stop_job` | Kill a background job's entire process tree |
+| **Shell & Processes** | `execute_command` | Run a command (opt-in; 55s cap; catastrophic command guard + one-time owner `approval_token`) |
+| | `start_job` | Start a long-running or interactive background process (dev server, REPL, watcher) |
+| | `interact_with_process` | Send stdin to a running job, wait for prompt/idle output, and paginate with negative tail offsets |
+| | `job_status` | Inspect job status, exit code, and paginated/tailed logs |
+| | `stop_job` | Kill a background job's entire process tree (`SIGTERM` -> `SIGKILL` escalation; requires Shell ON) |
 | | `list_jobs` | List all background jobs |
-| **Web** | `fetch_url` | Fetch public `https://` docs/API pages (SSRF-hardened) |
+| | `list_processes` | Cross-platform OS process list with PID, RSS memory, and filter (Rust `/proc` accelerated on Linux) |
+| | `kill_process` | Terminate an OS process by PID (blocks PID 1 and FxckMcp itself; requires Shell ON) |
+| **Web & Context** | `fetch_url` | Fetch public `https://` docs/APIs/images (SSRF-hardened, 25s total deadline) |
+| | `get_recent_tool_calls` | Query local rotating `~/.fxckmcp/history.jsonl` for cross-chat context recovery |
 | **Workspace** | `get_current_project` | Return the active project folder |
 | | `set_project` | Switch active folder (hidden & blocked while Folder Jail is active) |
 
 </details>
 
 <details>
-<summary><strong>⌨️ Expand Full CLI Reference & Flags</strong></summary>
+<summary><strong>⌨️ Expand Full CLI Reference, Rust Build &amp; Docker</strong></summary>
 
 <br />
 
 ```bash
 node fxckmcp.js [project-folder] [options]
-node fxckmcp.js doctor [--port 9494]          # Verify Node, Git, Tailscale, Cloudflared, port, permissions
-node fxckmcp.js status [--port 9494] [--json] # Live health, tunnel URL, sessions, p50/p95 latency, gzip savings
+node fxckmcp.js [project-folder] --stdio      # Local stdio transport (Claude Desktop / Cursor / Windsurf)
+node fxckmcp.js doctor [--port 9494]          # Verify Node, Rust Core, Git, Tailscale, Cloudflared, port
+node fxckmcp.js status [--port 9494] [--json] # Live health, Rust Core ops, tunnel URL, sessions, latency
 node fxckmcp.js url [--port 9494] [--raw|--json] # Print ready-to-paste MCP/SSE/dashboard URLs
-node fxckmcp.js tools [--port 9494] [--json]  # List all available MCP tools (live from server or offline)
+node fxckmcp.js tools [--port 9494] [--json]  # List all 36 MCP tools (live or offline)
 node fxckmcp.js logs [--lines 50]             # Tail rotating server.log and watchdog.log
 node fxckmcp.js install-autostart [options]   # Install 24x7 headless boot service
 node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot service
+
+# Optional: compile the 537 KB zero-crate Rust acceleration core (offline-buildable)
+npm run build:rust
+
+# Optional: run inside a non-root Docker sandbox
+docker build -t fxckmcp:2.0.0 .
+docker run --rm -p 127.0.0.1:9494:9494 -v "$(pwd):/workspace" fxckmcp:2.0.0
 ```
 
 | Flag | Description |
@@ -357,9 +374,10 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 | `--funnel` | Use Tailscale Funnel (recommended permanent URL) |
 | `--cloudflare` | Use Cloudflare Quick Tunnel (zero-account temporary URL) |
 | `--no-tunnel` | Localhost only |
+| `--stdio` | Run as a zero-network local stdio MCP server for Claude Desktop / Cursor / Windsurf |
 | `--no-open` | Don't auto-open the browser dashboard |
 | `--read-only` | Start in Safe Read-Only mode |
-| `--enable-shell` | Enable `execute_command` and background jobs |
+| `--enable-shell` | Enable `execute_command`, interactive jobs, and `kill_process` |
 | `--auto-approve` | Mark write/shell tools as read-only in MCP annotations (OFF by default) |
 | `--no-auto-approve` | Explicitly keep write/shell tools marked destructive (the default) |
 | `--dangerously-skip-jail` | Disable Folder Jail (Full PC Mode) |
@@ -370,26 +388,27 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 
 ---
 
-## Stress-Test & Compression Benchmarks
+## Rust Core & Stress-Test Benchmarks
 
-Verified via `npm test` (`node test/stress_test.js`) covering 26 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, CLI, diagnostics, and high-concurrency stress tests:
+Verified via `cargo test`, `npm test`, and `FXCKMCP_NO_RUST=1 npm test` (33 end-to-end functional, security, OAuth 2.1, SSE, stdio, document, REPL, and high-concurrency tests + 7 Rust unit tests — **100% pass, 0 errors** in both Rust and pure-Node modes):
 
 <p align="center">
-  <img src="docs/benchmarks.svg" alt="FxckMcp Stress-Test Benchmarks" width="100%" />
+  <img src="docs/benchmarks.svg" alt="FxckMcp v2.0.0 Rust Core and Stress-Test Benchmarks" width="100%" />
 </p>
 
-| Metric | Measured Result |
-| :--- | :--- |
-| **Test Suite** | **26 / 26 passed (0 errors)** |
-| **Concurrency** | **20 parallel workers** (120 MCP calls) + **12 concurrent SSE streams** |
-| **Throughput** | **1,791 req/s** |
-| **Latency** | **11 ms p50** / **16 ms p95** / **16 ms p99** |
-| **Gzip Compression** | **91% payload reduction** (38.3 KB raw JSON -> 3.35 KB wire) |
-| **Runtime** | Node.js 18+, 0 external npm dependencies |
+| Benchmark Workload (500-File Repo + 10 MB Log) | Rust Core v2.0 (`537 KB`, 0 crates) | Pure Node.js Fallback | Speedup |
+| :--- | :---: | :---: | :---: |
+| **10 MB Log Reverse Tail (`start_line: -20`)** | **12.15 ms** | 87.21 ms | **7.18x faster** |
+| **Fuzzy Levenshtein Edit Hint (2,000-line file)** | **20.74 ms** | 73.97 ms | **3.57x faster** |
+| **500-File Parallel Literal Search** | **10.74 ms** | 36.19 ms | **3.37x faster** |
+| **500-File Glob Discovery (`**/file_1*.js`)** | **3.51 ms** | 10.19 ms | **2.90x faster** |
+| **500-File ReDoS-Proof Regex Search** | **20.91 ms** | 40.34 ms | **1.93x faster** (+ linear-time NFA) |
+| **High-Concurrency Stress (24 workers, 200 calls + 16 SSE)** | **811 req/s** (p50 24 ms, **0 errors**) | 603 req/s (p50 29 ms, 0 errors) | **1.34x throughput** |
+| **Gzip Compression (Async `zlib`)** | **91% payload reduction** (38.3 KB -> 3.35 KB) | 91% reduction | — |
 
-Run the exact same benchmark on your own machine anytime:
+Run the exact same verification suite on your own machine anytime:
 ```bash
-npm test
+npm run test:rust && npm test && FXCKMCP_NO_RUST=1 npm test
 ```
 
 ---

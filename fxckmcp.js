@@ -24,10 +24,15 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-let VERSION = '1.0.0';
+let VERSION = '2.0.0';
 try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
+
+function flushAndExit(code = 0) {
+  if (process.stdout.writableFinished) return process.exit(code);
+  process.stdout.write('', () => process.exit(code));
+}
 
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith('-') ? args[0] : '';
@@ -60,6 +65,7 @@ Options:
   --funnel                 Use Tailscale Funnel (recommended: permanent HTTPS URL forever)
   --cloudflare             Use Cloudflare Quick Tunnel (zero-account, temporary URL)
   --no-tunnel              Localhost only (no public tunnel)
+  --stdio                  Run as local stdio MCP server (for Claude Desktop / Cursor / Windsurf)
   --no-open                Do not automatically open the dashboard in your browser
   --read-only              Block all file writes & edits
   --enable-shell           Allow execute_command and background jobs (OFF by default)
@@ -74,17 +80,20 @@ Options:
 Examples:
   fxckmcp . --funnel                    # Permanent URL, safe jailed file access
   fxckmcp ./my-app --enable-shell       # Allow running tests inside ./my-app
-  fxckmcp doctor                        # Verify Node, Tailscale, Cloudflared, and port
+  fxckmcp ./my-app --stdio              # Local stdio transport for Claude Desktop / Cursor
+  fxckmcp doctor                        # Verify Node, Rust core, Tailscale, Cloudflared, and port
   fxckmcp install-autostart --funnel    # Run 24x7 headless on every boot`);
 }
 
 if (args.includes('-h') || args.includes('--help') || subcommand === 'help') {
   printHelp();
-  process.exit(0);
+  flushAndExit(0);
+  return;
 }
 if (args.includes('-v') || args.includes('--version')) {
   console.log(`fxckmcp v${VERSION}`);
-  process.exit(0);
+  flushAndExit(0);
+  return;
 }
 
 function checkPortFree(port) {
@@ -143,6 +152,21 @@ async function runDoctor() {
   if (gitVer) console.log(`[PASS] Git: ${gitVer}`);
   else { console.log('[WARN] Git: not found (git_status / git_diff tools unavailable)'); warnings++; }
 
+  const rustExt = process.platform === 'win32' ? '.exe' : '';
+  const rustCandidates = [
+    path.join(__dirname, 'bin', `fxckmcp-core${rustExt}`),
+    path.join(__dirname, 'rust-core', 'target', 'release', `fxckmcp-core${rustExt}`),
+    path.join(__dirname, 'rust-core', 'target', 'debug', `fxckmcp-core${rustExt}`)
+  ];
+  const rustBin = rustCandidates.find((p) => fs.existsSync(p));
+  if (rustBin) {
+    const ping = commandExists(rustBin, ['--ping']);
+    if (ping) console.log(`[PASS] Rust Core: ${path.relative(__dirname, rustBin)} (${ping})`);
+    else { console.log(`[WARN] Rust Core: binary found at ${rustBin} but --ping failed (will fall back to Node.js)`); warnings++; }
+  } else {
+    console.log('[INFO] Rust Core: not compiled (run `npm run build:rust` for native acceleration; Node.js fallback active)');
+  }
+
   const tsVer = commandExists('tailscale', ['version']);
   if (tsVer) {
     let tsState = 'installed';
@@ -191,7 +215,7 @@ async function runDoctor() {
 
   console.log('-'.repeat(44));
   console.log(`Result: ${failures === 0 ? 'READY' : 'NEEDS ATTENTION'} (${failures} failures, ${warnings} warnings)\n`);
-  process.exit(failures > 0 ? 1 : 0);
+  flushAndExit(failures > 0 ? 1 : 0);
 }
 
 async function runStatus() {
@@ -200,26 +224,30 @@ async function runStatus() {
     const { data } = await httpGetJson(`http://127.0.0.1:${PORT}/health`, 3000);
     if (wantJson) {
       console.log(JSON.stringify(data, null, 2));
-      process.exit(0);
+      return flushAndExit(0);
     }
     console.log(`FxckMcp Status (127.0.0.1:${PORT})`);
     console.log(`  Status:     ${data.ok ? 'ONLINE' : 'DEGRADED'} (v${data.version}, PID ${data.pid})`);
     console.log(`  Project:    ${data.project}`);
     console.log(`  Tunnel:     ${data.tunnelMode} (${data.publicUrl || 'local only'})`);
     console.log(`  Security:   readOnly=${data.readOnly} shell=${data.shellEnabled} jail=${!data.skipJail}`);
+    const rustInfo = data.rust || data.rustCore;
+    if (rustInfo) {
+      console.log(`  Engine:     ${rustInfo.available ? `Rust Core (${rustInfo.callsOk ?? rustInfo.calls ?? 0} ops)` : 'Pure Node.js fallback'}`);
+    }
     console.log(`  Sessions:   ${data.sseSessions} SSE / ${data.mcpSessions || 0} MCP, ${data.activeJobs} active jobs`);
     console.log(`  Uptime:     ${data.uptimeSec}s`);
     if (data.metrics) {
       console.log(`  Metrics:    ${data.metrics.requestsLastMin} req/min, p50=${data.metrics.p50Ms}ms, p95=${data.metrics.p95Ms}ms, gzip=${data.metrics.gzipSavingsPct}%`);
     }
-    process.exit(0);
+    flushAndExit(0);
   } catch (err) {
     if (wantJson) {
       console.log(JSON.stringify({ ok: false, port: PORT, error: err.message }, null, 2));
     } else {
       console.error(`FxckMcp is not responding on 127.0.0.1:${PORT} (${err.message})`);
     }
-    process.exit(1);
+    flushAndExit(1);
   }
 }
 
@@ -247,7 +275,7 @@ function runLogs() {
     }
   }
   if (!found) console.log('No FxckMcp log files found yet.');
-  process.exit(0);
+  flushAndExit(0);
 }
 
 function escapeVbsArg(s) {
@@ -438,7 +466,7 @@ async function runUrl() {
   const dashboardUrl = `http://127.0.0.1:${PORT}`;
   if (wantRaw) {
     console.log(mcpUrl);
-    process.exit(0);
+    return flushAndExit(0);
   }
   if (wantJson) {
     console.log(JSON.stringify({
@@ -451,14 +479,14 @@ async function runUrl() {
       dashboardUrl,
       hasToken: Boolean(token)
     }, null, 2));
-    process.exit(0);
+    return flushAndExit(0);
   }
   console.log(`FxckMcp URLs (${health && health.ok ? `ONLINE on :${PORT}` : `OFFLINE / default :${PORT}`})`);
   console.log(`  MCP (Claude/ChatGPT/Gemini): ${mcpUrl}`);
   console.log(`  SSE (Legacy clients):        ${sseUrl}`);
   console.log(`  Dashboard (Local):           ${dashboardUrl}`);
   if (!token) console.log('  Note: No saved token found yet — start fxckmcp once to generate one.');
-  process.exit(0);
+  flushAndExit(0);
 }
 
 function parseOfflineTools() {
@@ -494,7 +522,7 @@ async function runTools() {
   if (!tools) tools = parseOfflineTools();
   if (wantJson) {
     console.log(JSON.stringify({ source, count: tools.length, tools }, null, 2));
-    process.exit(0);
+    return flushAndExit(0);
   }
   console.log(`FxckMcp Tools — ${tools.length} available (${source})\n`);
   const pad = Math.max(18, ...tools.map((t) => t.name.length + 2));
@@ -502,7 +530,7 @@ async function runTools() {
     const tag = t.annotations ? (t.annotations.readOnlyHint ? '[read] ' : '[write]') : '';
     console.log(`  ${t.name.padEnd(pad)} ${tag ? tag + ' ' : ''}${t.description}`);
   }
-  process.exit(0);
+  flushAndExit(0);
 }
 
 if (subcommand === 'doctor') { runDoctor(); return; }
@@ -582,6 +610,22 @@ async function main() {
   if (!fs.existsSync(projectDir)) {
     console.error(`Project folder does not exist: ${projectDir}`);
     process.exit(1);
+  }
+
+  if (args.includes('--stdio')) {
+    const serverArgs = [path.join(__dirname, 'server.js'), '--stdio'];
+    if (args.includes('--read-only')) serverArgs.push('--read-only');
+    if (args.includes('--enable-shell')) serverArgs.push('--enable-shell');
+    if (args.includes('--auto-approve')) serverArgs.push('--auto-approve');
+    if (args.includes('--no-auto-approve')) serverArgs.push('--no-auto-approve');
+    if (SKIP_JAIL) serverArgs.push('--dangerously-skip-jail');
+    const server = spawn(process.execPath, serverArgs, {
+      env: { ...process.env, FXCKMCP_PROJECT: projectDir, FXCKMCP_TUNNEL: 'none' },
+      windowsHide: true,
+      stdio: 'inherit'
+    });
+    server.on('exit', (code) => process.exit(code ?? 0));
+    return;
   }
 
   const free = await checkPortFree(PORT);

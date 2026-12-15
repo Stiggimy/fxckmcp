@@ -35,6 +35,17 @@ fi
 
 chmod +x "$INSTALL_DIR/fxckmcp.js" "$INSTALL_DIR/server.js"
 
+if command -v cargo >/dev/null 2>&1 && [ -f "$INSTALL_DIR/rust-core/Cargo.toml" ]; then
+  echo "Building optional zero-crate Rust acceleration core..."
+  if cargo build --release --manifest-path "$INSTALL_DIR/rust-core/Cargo.toml"; then
+    echo "Rust acceleration core built."
+  else
+    echo "Note: Rust core build skipped; FxckMcp will run with its pure Node.js engine."
+  fi
+else
+  echo "Note: cargo not found — FxckMcp will run with its pure Node.js engine (install Rust anytime to enable Rust acceleration)."
+fi
+
 echo ""
 echo "FxckMcp installed to: $INSTALL_DIR"
 echo "Next steps:"

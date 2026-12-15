@@ -1,0 +1,17 @@
+[package]
+name = "fxckmcp-core"
+version = "2.0.0"
+edition = "2021"
+description = "Zero-dependency Rust acceleration engine for FxckMcp (linear-time regex, parallel search, fuzzy Levenshtein diff, reverse tail, fast tree/walk, OS process list)"
+license = "MIT"
+
+[dependencies]
+# Intentionally empty: 100% pure Rust standard library for instant offline builds,
+# tiny stripped binaries, and zero supply-chain bloat.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -29,62 +29,62 @@
   </style>
 
   <rect width="1200" height="360" rx="16" fill="url(#bg)"/>
-  <text x="36" y="42" class="sans" font-size="22" font-weight="800" fill="#f8fafc">FxckMcp Stress-Test &amp; Compression Benchmarks</text>
-  <text x="36" y="64" class="sans" font-size="13" fill="#94a3b8">Measured via node test/stress_test.js — 120 parallel MCP calls (20 workers) + 12 concurrent SSE streams (0 external deps)</text>
+  <text x="36" y="42" class="sans" font-size="22" font-weight="800" fill="#f8fafc">FxckMcp v2.0.0 — Rust Core vs. Node.js &amp; Stress Benchmarks</text>
+  <text x="36" y="64" class="sans" font-size="13" fill="#94a3b8">Verified on 500-file repo + 10 MB log + 200 parallel MCP calls (24 workers) + 16 SSE streams · Zero external deps</text>
 
   <!-- 4 Top KPI Cards -->
   <g transform="translate(36, 84)">
     <rect x="0" y="0" width="268" height="92" rx="12" fill="#0d1424" stroke="#10b981" stroke-opacity="0.55"/>
     <circle cx="20" cy="22" r="4" fill="#4ade80" class="p"/>
-    <text x="32" y="26" class="mono" font-size="11" font-weight="700" fill="#6ee7b7">THROUGHPUT</text>
-    <text x="18" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">1,791 req/s</text>
-    <text x="18" y="80" class="sans" font-size="11.5" fill="#94a3b8">20 concurrent workers</text>
+    <text x="32" y="26" class="mono" font-size="11" font-weight="700" fill="#6ee7b7">10 MB LOG TAIL</text>
+    <text x="18" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">7.2x Faster</text>
+    <text x="18" y="80" class="sans" font-size="11.5" fill="#94a3b8">12.2 ms Rust vs 87.2 ms Node</text>
 
     <rect x="286" y="0" width="268" height="92" rx="12" fill="#0d1424" stroke="#22d3ee" stroke-opacity="0.55"/>
     <circle cx="306" cy="22" r="4" fill="#22d3ee" class="p"/>
     <text x="318" y="26" class="mono" font-size="11" font-weight="700" fill="#67e8f9">RELIABILITY</text>
     <text x="304" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">100% Pass</text>
-    <text x="304" y="80" class="sans" font-size="11.5" fill="#94a3b8">26/26 tests · 0 errors</text>
+    <text x="304" y="80" class="sans" font-size="11.5" fill="#94a3b8">33/33 E2E + 7/7 Rust · 0 err</text>
 
     <rect x="572" y="0" width="268" height="92" rx="12" fill="#0d1424" stroke="#a855f7" stroke-opacity="0.55"/>
     <circle cx="592" cy="22" r="4" fill="#c084fc" class="p"/>
     <text x="604" y="26" class="mono" font-size="11" font-weight="700" fill="#d8b4fe">GZIP COMPRESSION</text>
     <text x="590" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">91% Saved</text>
-    <text x="590" y="80" class="sans" font-size="11.5" fill="#94a3b8">38.3 KB raw → 3.35 KB wire</text>
+    <text x="590" y="80" class="sans" font-size="11.5" fill="#94a3b8">Async zlib · 38.3 KB → 3.35 KB</text>
 
     <rect x="858" y="0" width="268" height="92" rx="12" fill="#0d1424" stroke="#f59e0b" stroke-opacity="0.55"/>
     <circle cx="878" cy="22" r="4" fill="#fbbf24" class="p"/>
-    <text x="890" y="26" class="mono" font-size="11" font-weight="700" fill="#fde68a">CONCURRENT SSE</text>
-    <text x="876" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">12 Streams</text>
-    <text x="876" y="80" class="sans" font-size="11.5" fill="#94a3b8">Zero drops · keep-alive active</text>
+    <text x="890" y="26" class="mono" font-size="11" font-weight="700" fill="#fde68a">RUST CORE BINARY</text>
+    <text x="876" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">537 KB</text>
+    <text x="876" y="80" class="sans" font-size="11.5" fill="#94a3b8">0 Cargo crates · ReDoS-proof NFA</text>
   </g>
 
-  <!-- Bottom Split: Animated Latency Bars (Left) & Payload Reduction (Right) -->
+  <!-- Bottom Split: Rust Core Speedups (Left) & Payload Reduction (Right) -->
   <g transform="translate(36, 198)">
-    <!-- Left Card: Latency Distribution -->
+    <!-- Left Card: Rust Core Speedups -->
     <rect x="0" y="0" width="554" height="138" rx="14" fill="#0d1424" stroke="#ffffff" stroke-opacity="0.1"/>
-    <text x="20" y="28" class="sans" font-size="14" font-weight="700" fill="#f8fafc">Latency Distribution (ms — lower is faster)</text>
+    <text x="20" y="28" class="sans" font-size="14" font-weight="700" fill="#f8fafc">Rust Core Speedups vs. Pure Node.js (500-File Repo)</text>
 
-    <text x="20" y="58" class="mono" font-size="12" fill="#cbd5e1">p50 Latency</text>
-    <rect x="130" y="45" width="330" height="16" rx="8" fill="#1e293b"/>
-    <rect x="130" y="45" width="165" height="16" rx="8" fill="url(#barGreen)">
-      <animate attributeName="width" from="0" to="165" dur="1.0s" fill="freeze"/>
+    <text x="20" y="58" class="mono" font-size="12" fill="#cbd5e1">500-File Search</text>
+    <rect x="148" y="45" width="280" height="16" rx="8" fill="#1e293b"/>
+    <rect x="148" y="45" width="220" height="16" rx="8" fill="url(#barGreen)">
+      <animate attributeName="width" from="0" to="220" dur="1.0s" fill="freeze"/>
     </rect>
-    <text x="476" y="58" class="mono" font-size="12.5" font-weight="700" fill="#4ade80">11 ms</text>
+    <text x="440" y="58" class="mono" font-size="12.5" font-weight="700" fill="#4ade80">3.4x (10.7ms)</text>
 
-    <text x="20" y="88" class="mono" font-size="12" fill="#cbd5e1">p95 Latency</text>
-    <rect x="130" y="75" width="330" height="16" rx="8" fill="#1e293b"/>
-    <rect x="130" y="75" width="240" height="16" rx="8" fill="url(#barCyan)">
-      <animate attributeName="width" from="0" to="240" dur="1.15s" fill="freeze"/>
+    <text x="20" y="88" class="mono" font-size="12" fill="#cbd5e1">Fuzzy Edit Diff</text>
+    <rect x="148" y="75" width="280" height="16" rx="8" fill="#1e293b"/>
+    <rect x="148" y="75" width="234" height="16" rx="8" fill="url(#barCyan)">
+      <animate attributeName="width" from="0" to="234" dur="1.15s" fill="freeze"/>
     </rect>
-    <text x="476" y="88" class="mono" font-size="12.5" font-weight="700" fill="#67e8f9">16 ms</text>
+    <text x="440" y="88" class="mono" font-size="12.5" font-weight="700" fill="#67e8f9">3.6x (20.7ms)</text>
 
-    <text x="20" y="118" class="mono" font-size="12" fill="#cbd5e1">p99 Latency</text>
-    <rect x="130" y="105" width="330" height="16" rx="8" fill="#1e293b"/>
-    <rect x="130" y="105" width="240" height="16" rx="8" fill="url(#barPurple)">
-      <animate attributeName="width" from="0" to="240" dur="1.3s" fill="freeze"/>
+    <text x="20" y="118" class="mono" font-size="12" fill="#cbd5e1">10 MB Log Tail</text>
+    <rect x="148" y="105" width="280" height="16" rx="8" fill="#1e293b"/>
+    <rect x="148" y="105" width="276" height="16" rx="8" fill="url(#barPurple)">
+      <animate attributeName="width" from="0" to="276" dur="1.3s" fill="freeze"/>
     </rect>
-    <text x="476" y="118" class="mono" font-size="12.5" font-weight="700" fill="#d8b4fe">16 ms</text>
+    <text x="440" y="118" class="mono" font-size="12.5" font-weight="700" fill="#d8b4fe">7.2x (12.2ms)</text>
 
     <!-- Right Card: Payload Compression -->
     <rect x="572" y="0" width="554" height="138" rx="14" fill="#0d1424" stroke="#ffffff" stroke-opacity="0.1"/>

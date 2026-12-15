@@ -33,9 +33,15 @@ const crypto = require('crypto');
 const dns = require('dns');
 const net = require('net');
 const zlib = require('zlib');
+const { promisify } = require('util');
+const gzipAsync = promisify(zlib.gzip);
 const { DASHBOARD_HTML } = require('./dashboard');
+const { createRustBridge } = require('./lib/rust-bridge');
+const { detectImageMime, readDocx, writeDocx, editDocxText, readSpreadsheet, writeSpreadsheet, readPdf, writePdf } = require('./lib/documents');
+const { checkCommandSafety, createApprovalManager, createToolHistory } = require('./lib/safety');
+const { MCP_APP_MIME, APP_RESOURCES, renderAppHtml } = require('./lib/mcp-apps');
 
-let VERSION = '1.0.0';
+let VERSION = '2.0.0';
 try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}
@@ -74,6 +80,7 @@ function argValue(name, fallback) {
   return i >= 0 && args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : fallback;
 }
 const fxckMcpHome = process.env.FXCKMCP_HOME || path.join(os.homedir(), '.fxckmcp');
+const BIND_HOST = process.env.FXCKMCP_HOST || argValue('--host', '127.0.0.1');
 const PORT = Number(process.env.FXCKMCP_PORT || argValue('--port', '9494'));
 let TOKEN = process.env.FXCKMCP_TOKEN || argValue('--token', '');
 
@@ -107,10 +114,15 @@ let AUTO_APPROVE = (args.includes('--auto-approve') || process.env.FXCKMCP_AUTO_
 const positionalProject = args.find((a, idx) => {
   if (a.startsWith('--')) return false;
   const prev = idx > 0 ? args[idx - 1] : '';
-  return prev !== '--port' && prev !== '--token';
+  return prev !== '--port' && prev !== '--token' && prev !== '--host';
 });
-let projectRoot = path.resolve(process.env.FXCKMCP_PROJECT || positionalProject || process.cwd());
+let projectRoot = path.resolve(positionalProject || process.env.FXCKMCP_PROJECT || process.cwd());
 let publicUrl = (process.env.FXCKMCP_PUBLIC_URL || '').replace(/\/+$/, '');
+
+// v2.0.0 modular engines: Rust acceleration worker, command approval tokens, JSONL tool history
+const rustBridge = createRustBridge(__dirname, logEvent);
+const approvalMgr = createApprovalManager();
+const toolHistory = createToolHistory(fxckMcpHome);
 
 // ---------------------------------------------------------------------------
 // Tunnel manager — Cloudflare quick tunnel or Tailscale Funnel
@@ -370,6 +382,23 @@ function assertNotGitInternal(abs) {
     throw new Error('Writing git internals is blocked while shell is disabled');
   }
 }
+function assertNoNestedGit(abs, depth = 0) {
+  if (!DISABLE_SHELL || depth > 8) return;
+  let st;
+  try { st = fs.lstatSync(abs); } catch { return; }
+  if (!st.isDirectory()) return;
+  let entries;
+  try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const norm = e.name.replace(/[. ]+$/, '').toLowerCase();
+    if (norm === '.git' || norm === '.gitmodules' || norm === '.gitattributes') {
+      throw new Error('Modifying or deleting a directory containing git internals is blocked while shell is disabled');
+    }
+    if (e.isDirectory() && !e.isSymbolicLink()) {
+      assertNoNestedGit(path.join(abs, e.name), depth + 1);
+    }
+  }
+}
 function relOf(abs) {
   const canonicalRoot = realpathOrAncestor(projectRoot);
   let r = path.relative(canonicalRoot, abs);
@@ -381,11 +410,15 @@ function relOf(abs) {
 }
 
 // ---------------------------------------------------------------------------
-// Background jobs & shell execution
+// Background & interactive jobs, streaming search sessions, and shell execution
 // ---------------------------------------------------------------------------
 const jobs = new Map();
 const MAX_COMPLETED_JOBS = 100;
 let jobSeq = 0;
+
+const searchSessions = new Map();
+const MAX_SEARCH_SESSIONS = 32;
+let searchSeq = 0;
 
 function pruneJobs() {
   let completed = 0;
@@ -408,36 +441,103 @@ function killJob(job) {
   if (process.platform === 'win32') {
     try { execFile('taskkill', ['/PID', String(job.pid), '/T', '/F'], { windowsHide: true }, () => {}); return; } catch {}
   } else {
-    try { process.kill(-job.pid, 'SIGTERM'); return; } catch {}
+    let sentGroup = false;
+    try { process.kill(-job.pid, 'SIGTERM'); sentGroup = true; } catch {}
+    if (!sentGroup) { try { process.kill(job.pid, 'SIGTERM'); } catch {} }
+    // Escalate to SIGKILL after 3s if process ignores SIGTERM
+    const pid = job.pid;
+    setTimeout(() => {
+      try {
+        process.kill(sentGroup ? -pid : pid, 0);
+        try { process.kill(sentGroup ? -pid : pid, 'SIGKILL'); } catch {}
+      } catch {}
+    }, 3000).unref();
   }
-  try { process.kill(job.pid, 'SIGTERM'); } catch {}
 }
 
-function spawnShell(command) {
+function spawnShell(command, interactive = false) {
+  const stdinMode = interactive ? 'pipe' : 'ignore';
   if (process.platform === 'win32') {
-    return spawn(command, [], { cwd: projectRoot, shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    return spawn(command, [], { cwd: projectRoot, shell: true, windowsHide: true, stdio: [stdinMode, 'pipe', 'pipe'] });
   }
-  return spawn('/bin/sh', ['-c', command], { cwd: projectRoot, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  return spawn('/bin/sh', ['-c', command], { cwd: projectRoot, detached: true, stdio: [stdinMode, 'pipe', 'pipe'] });
 }
 
 function startJob(command) {
   const id = `job-${++jobSeq}`;
-  const child = spawnShell(command);
-  const job = { id, command, pid: child.pid, startedAt: new Date().toISOString(), status: 'running', exitCode: null, log: '' };
-  const push = (d) => { job.log += d.toString('utf8'); if (job.log.length > 200000) job.log = job.log.slice(-200000); };
+  const child = spawnShell(command, true);
+  const job = { id, command, pid: child.pid, child, startedAt: new Date().toISOString(), status: 'running', exitCode: null, log: '', listeners: new Set() };
+  const push = (d) => {
+    const text = d.toString('utf8');
+    job.log += text;
+    if (job.log.length > 250000) job.log = job.log.slice(-250000);
+    for (const fn of job.listeners) { try { fn(text); } catch {} }
+  };
   child.stdout.on('data', push);
   child.stderr.on('data', push);
-  child.on('close', (code) => { if (job.status === 'running') job.status = 'exited'; job.exitCode = code; pruneJobs(); });
-  child.on('error', (err) => { job.status = 'error'; job.log += `\n${err.message}`; pruneJobs(); });
+  child.on('close', (code) => { if (job.status === 'running') job.status = 'exited'; job.exitCode = code; job.child = null; pruneJobs(); });
+  child.on('error', (err) => { job.status = 'error'; job.log += `\n${err.message}`; job.child = null; pruneJobs(); });
   jobs.set(id, job);
   pruneJobs();
   return job;
 }
 
+const PROMPT_RE = /(?:>>>|\.\.\.|sqlite>|mysql>|postgres=#|irb\([^)]+\)>\s*|[#$%>])\s*$/;
+
+function interactWithJob(id, input, { waitMs = 1500, appendNewline = true, offset = -120, limit = 120 } = {}) {
+  const job = jobs.get(id);
+  if (!job) throw new Error(`Unknown job: ${id}`);
+  if (input !== undefined && input !== null) {
+    if (job.status !== 'running' || !job.child || !job.child.stdin || job.child.stdin.destroyed) {
+      throw new Error(`Job ${id} is not accepting stdin (status: ${job.status})`);
+    }
+    const payload = appendNewline && !String(input).endsWith('\n') ? String(input) + '\n' : String(input);
+    job.child.stdin.write(payload, 'utf8');
+  }
+  const ms = Math.max(50, Math.min(Number(waitMs) || 1500, 15000));
+  const startLen = job.log.length;
+  return new Promise((resolve) => {
+    let settled = false;
+    let quietTimer = null;
+    const finish = (reason) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(maxTimer);
+      if (quietTimer) clearTimeout(quietTimer);
+      job.listeners.delete(onData);
+      const newOutput = job.log.slice(startLen);
+      const allLines = job.log.split('\n');
+      const lim = Math.max(1, Math.min(Number(limit) || 120, 500));
+      let slice;
+      if (Number(offset) < 0) {
+        slice = allLines.slice(Math.max(0, allLines.length + Number(offset)));
+      } else {
+        slice = allLines.slice(Number(offset) || 0, (Number(offset) || 0) + lim);
+      }
+      resolve(
+        `${job.id}: ${job.status}${job.exitCode !== null ? ` (exit ${job.exitCode})` : ''} | reason=${reason} | total_lines=${allLines.length}\n` +
+        (newOutput ? `\n--- New output ---\n${newOutput.slice(-8000)}` : '\n--- Recent output ---\n' + (slice.join('\n').slice(-8000) || '(no output yet)'))
+      );
+    };
+    const onData = () => {
+      if (quietTimer) clearTimeout(quietTimer);
+      const tail = job.log.slice(-120);
+      if (PROMPT_RE.test(tail)) {
+        quietTimer = setTimeout(() => finish('prompt-detected'), 120);
+      } else {
+        quietTimer = setTimeout(() => finish('idle'), 350);
+      }
+    };
+    job.listeners.add(onData);
+    const maxTimer = setTimeout(() => finish('wait-elapsed'), ms);
+    if (job.status !== 'running') finish('exited');
+  });
+}
+
 // ---------------------------------------------------------------------------
-// Tools (27 built-in tools)
+// Tools & Helpers
 // ---------------------------------------------------------------------------
-const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', '__pycache__', '.venv', 'venv']);
+const SKIP_DIRS = new Set(['node_modules', '.git', '.next', 'dist', 'build', 'target', '__pycache__', '.venv', 'venv']);
 
 function walkFiles(dir, out = [], depth = 0) {
   if (depth > 12 || out.length > 5000) return out;
@@ -453,8 +553,11 @@ function walkFiles(dir, out = [], depth = 0) {
 }
 
 function globToRegExp(pattern) {
-  const raw = String(pattern || '').trim().replace(/\\/g, '/');
+  let raw = String(pattern || '').trim().replace(/\\/g, '/');
   if (!raw) return /.*/i;
+  if (raw.length > 200) throw new Error('Glob pattern too long (max 200 chars)');
+  // Collapse redundant wildcards to prevent ReDoS on pathological globs
+  raw = raw.replace(/\*{3,}/g, '**');
   const hasSlash = raw.includes('/');
   let re = '';
   for (let i = 0; i < raw.length; i++) {
@@ -476,6 +579,54 @@ function globToRegExp(pattern) {
     }
   }
   return new RegExp(hasSlash ? `^${re}$` : `(?:^|/)${re}$`, 'i');
+}
+
+function isPotentiallyCatastrophicRegex(pattern) {
+  // Guard pure-Node fallback against nested quantifiers like (a+)+, (a*)*, (a|aa)+
+  return /\([^)]*[+*][^)]*\)[+*?]|\([^)]*\{[0-9,]+\}[^)]*\)[+*?{]/.test(pattern);
+}
+
+function levenshteinFallback(a, b) {
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  let prev = Array.from({ length: short.length + 1 }, (_, i) => i);
+  let curr = new Array(short.length + 1);
+  for (let i = 0; i < long.length; i++) {
+    curr[0] = i + 1;
+    for (let j = 0; j < short.length; j++) {
+      const cost = long[i] === short[j] ? 0 : 1;
+      curr[j + 1] = Math.min(prev[j + 1] + 1, curr[j] + 1, prev[j] + cost);
+    }
+    [prev, curr] = [curr, prev];
+  }
+  return prev[short.length];
+}
+
+async function findClosestSnippet(content, needle) {
+  const rustRes = await rustBridge.tryCall('fuzzy_match', { content: content.slice(0, 500000), needle: needle.slice(0, 1200) }, 3000);
+  if (rustRes && rustRes.found) return rustRes;
+  const lines = content.split('\n');
+  const win = Math.max(1, needle.split('\n').length);
+  const nNorm = needle.replace(/\r\n/g, '\n').slice(0, 600);
+  let bestDist = Infinity, bestStart = 0, bestText = '';
+  const maxStart = Math.max(0, lines.length - win);
+  for (let s = 0; s <= Math.min(maxStart, 2000); s++) {
+    const cand = lines.slice(s, s + win).join('\n').replace(/\r/g, '').slice(0, 600);
+    if (Math.abs(cand.length - nNorm.length) >= bestDist) continue;
+    const d = levenshteinFallback(nNorm, cand);
+    if (d < bestDist) { bestDist = d; bestStart = s; bestText = cand; if (d === 0) break; }
+  }
+  if (!Number.isFinite(bestDist)) return null;
+  const maxLen = Math.max(1, nNorm.length, bestText.length);
+  return {
+    found: true,
+    start_line: bestStart + 1,
+    end_line: Math.min(lines.length, bestStart + win),
+    distance: bestDist,
+    similarity_pct: Math.round(Math.max(0, 1 - bestDist / maxLen) * 100),
+    snippet: bestText.slice(0, 400)
+  };
 }
 
 function buildTree(dir, maxDepth, maxEntries) {
@@ -527,6 +678,7 @@ function resolveGitRelPath(p) {
 }
 
 const MAX_READ_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_TOOL_OUTPUT = 450000;
 function capText(text, limit = MAX_TOOL_OUTPUT) {
   const str = String(text ?? '');
@@ -545,7 +697,7 @@ function readTextFile(abs) {
 
 function runCommand(command, timeoutMs = 50000) {
   return new Promise((resolve) => {
-    const child = spawnShell(command);
+    const child = spawnShell(command, false);
     let out = '';
     let settled = false;
     let forceTimer = null;
@@ -652,8 +804,10 @@ function isPrivateHost(hostname) {
   return false;
 }
 
-function fetchUrl(url, hops = 0) {
+function fetchUrl(url, hops = 0, deadline = Date.now() + 25000) {
   return new Promise((resolve, reject) => {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return reject(new Error('Request exceeded 25000ms total deadline'));
     if (!/^https:\/\//.test(url)) return reject(new Error('Only https:// URLs are allowed'));
     let parsed;
     try { parsed = new URL(url); } catch { return reject(new Error('Invalid URL')); }
@@ -673,9 +827,15 @@ function fetchUrl(url, hops = 0) {
     });
     function doFetch(pinned) {
       let settled = false;
+      const totalTimer = setTimeout(() => {
+        const err = new Error('Request exceeded 25000ms total deadline');
+        try { req.destroy(err); } catch {}
+        done(err);
+      }, Math.max(500, deadline - Date.now()));
       const done = (err, val) => {
         if (settled) return;
         settled = true;
+        clearTimeout(totalTimer);
         if (err) reject(err);
         else resolve(val);
       };
@@ -697,20 +857,40 @@ function fetchUrl(url, hops = 0) {
           let nextUrl;
           try { nextUrl = new URL(res.headers.location, url).toString(); }
           catch { return done(new Error('Invalid redirect Location header')); }
-          return fetchUrl(nextUrl, hops + 1).then((v) => done(null, v), (e) => done(e));
+          return fetchUrl(nextUrl, hops + 1, deadline).then((v) => done(null, v), (e) => done(e));
         }
-        let body = '';
-        res.setEncoding('utf8');
+        const ct = String(res.headers['content-type'] || '').toLowerCase();
+        const isImg = /^image\/(png|jpeg|jpg|gif|webp)/.test(ct);
+        const maxBytes = isImg ? 5 * 1024 * 1024 : 300000;
+        const chunks = [];
+        let total = 0;
         res.on('data', (d) => {
           if (settled) return;
-          body += d;
-          if (body.length > 300000) {
-            done(null, body.slice(0, 300000));
+          const b = Buffer.isBuffer(d) ? d : Buffer.from(d);
+          total += b.length;
+          chunks.push(b);
+          if (total > maxBytes) {
+            const full = Buffer.concat(chunks);
             res.destroy();
+            if (isImg) return done(new Error('Image exceeds 5 MB fetch limit'));
+            return done(null, full.slice(0, maxBytes).toString('utf8'));
           }
         });
-        res.on('end', () => done(null, body.slice(0, 300000)));
-        res.on('close', () => done(null, body.slice(0, 300000)));
+        const finishBody = () => {
+          const buf = Buffer.concat(chunks);
+          if (isImg) {
+            const mime = detectImageMime(buf) || ct.split(';')[0].trim();
+            return done(null, {
+              __mcpContent: [
+                { type: 'image', data: buf.toString('base64'), mimeType: mime },
+                { type: 'text', text: `Fetched image ${url} (${mime}, ${buf.length} bytes)` }
+              ]
+            });
+          }
+          done(null, buf.toString('utf8').slice(0, 300000));
+        };
+        res.on('end', finishBody);
+        res.on('close', finishBody);
         res.on('error', (err) => done(err));
       });
       req.on('timeout', () => {
@@ -726,10 +906,66 @@ function fetchUrl(url, hops = 0) {
 const TOOLS = [
   {
     name: 'read_file',
-    description: 'Read a UTF-8 text file from the project folder. Returns line-numbered content. Optional start_line/end_line (1-based) slice large files cleanly.',
+    description: 'Read a file from the project folder. Text files return line-numbered content (supports positive start_line/end_line OR negative start_line to tail the last N lines via Rust reverse-chunk reader). Images (PNG/JPEG/GIF/WebP) return native MCP image content. PDF, DOCX, and XLSX/XLSM files automatically extract readable Markdown.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, start_line: { type: 'number' }, end_line: { type: 'number' } }, required: ['path'] },
-    run: ({ path: p, start_line, end_line }) => {
+    run: async ({ path: p, start_line, end_line }) => {
       const abs = resolveInProject(p);
+      const st = fs.statSync(abs);
+      const ext = path.extname(abs).toLowerCase();
+
+      // Native Image support -> MCP type: "image"
+      if (['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) {
+        if (st.size > MAX_IMAGE_BYTES) throw new Error(`Image too large (${(st.size / 1048576).toFixed(1)} MB, limit 10 MB)`);
+        const buf = fs.readFileSync(abs);
+        const mime = detectImageMime(buf, ext);
+        if (mime) {
+          return {
+            __mcpContent: [
+              { type: 'image', data: buf.toString('base64'), mimeType: mime },
+              { type: 'text', text: `Image: ${relOf(abs)} (${mime}, ${buf.length} bytes)` }
+            ]
+          };
+        }
+      }
+
+      // Native Document auto-extraction (PDF / DOCX / XLSX)
+      if (ext === '.pdf') {
+        if (st.size > MAX_READ_BYTES) throw new Error('PDF exceeds 25 MB limit');
+        const res = readPdf(fs.readFileSync(abs));
+        return `PDF: ${relOf(abs)} (${res.totalPages} pages)\n\n${res.text}`;
+      }
+      if (ext === '.docx') {
+        if (st.size > MAX_READ_BYTES) throw new Error('DOCX exceeds 25 MB limit');
+        const res = readDocx(fs.readFileSync(abs));
+        return `DOCX: ${relOf(abs)} (${res.paragraphCount} paragraphs)\n\n${res.markdown}`;
+      }
+      if (ext === '.xlsx' || ext === '.xlsm') {
+        if (st.size > MAX_READ_BYTES) throw new Error('Spreadsheet exceeds 25 MB limit');
+        const res = readSpreadsheet(fs.readFileSync(abs));
+        return `Spreadsheet: ${relOf(abs)} | Sheet: ${res.activeSheet} (all: ${res.sheets.join(', ')}) | ${res.rowCount}x${res.colCount}\n\n${res.markdown}`;
+      }
+
+      // Fast negative start_line tailing (Rust reverse-chunk reader with Node fallback)
+      const sNum = Number(start_line);
+      if (Number.isFinite(sNum) && sNum < 0) {
+        const tailCount = Math.min(5000, Math.abs(Math.floor(sNum)));
+        const rustTail = await rustBridge.tryCall('tail_file', { path: abs, lines: tailCount }, 8000);
+        if (rustTail && Array.isArray(rustTail.lines)) {
+          const s = rustTail.start_line || 1;
+          const total = rustTail.total_lines || rustTail.lines.length;
+          const e = s + rustTail.lines.length - 1;
+          return `File: ${relOf(abs)} (tail lines ${s}-${e} of ${total})\n\n` +
+            rustTail.lines.map((l, i) => `${String(s + i).padStart(4)} | ${l}`).join('\n');
+        }
+        let rawText = readTextFile(abs);
+        if (rawText.endsWith('\n')) rawText = rawText.slice(0, -1);
+        const lines = rawText.split('\n').map((l) => l.replace(/\r$/, ''));
+        const s = Math.max(1, lines.length - tailCount + 1);
+        const slice = lines.slice(s - 1);
+        return `File: ${relOf(abs)} (tail lines ${s}-${lines.length} of ${lines.length})\n\n` +
+          slice.map((l, i) => `${String(s + i).padStart(4)} | ${l}`).join('\n');
+      }
+
       const lines = readTextFile(abs).split('\n');
       const s = Math.max(1, Number(start_line) || 1);
       const e = Math.min(lines.length, Number(end_line) || lines.length);
@@ -742,12 +978,46 @@ const TOOLS = [
   },
   {
     name: 'read_files',
-    description: 'Read several text files at once.',
+    description: 'Read several files at once (supports text, images as native MCP image blocks, PDF, DOCX, and XLSX).',
     inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' } } }, required: ['paths'] },
-    run: ({ paths }) => (Array.isArray(paths) ? paths : []).map((p) => {
-      try { return `===== ${p} =====\n${readTextFile(resolveInProject(p))}`; }
-      catch (e) { return `===== ${p} =====\n[error] ${e.message}`; }
-    }).join('\n\n')
+    run: ({ paths }) => {
+      const list = Array.isArray(paths) ? paths : [];
+      const blocks = [];
+      const textParts = [];
+      for (const p of list) {
+        try {
+          const abs = resolveInProject(p);
+          const ext = path.extname(abs).toLowerCase();
+          if (['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext)) {
+            const st = fs.statSync(abs);
+            if (st.size <= MAX_IMAGE_BYTES) {
+              const buf = fs.readFileSync(abs);
+              const mime = detectImageMime(buf, ext);
+              if (mime) {
+                blocks.push({ type: 'image', data: buf.toString('base64'), mimeType: mime });
+                textParts.push(`===== ${p} =====\n[image: ${mime}, ${buf.length} bytes]`);
+                continue;
+              }
+            }
+          }
+          if (ext === '.pdf' || ext === '.docx' || ext === '.xlsx' || ext === '.xlsm') {
+            const st = fs.statSync(abs);
+            if (st.size > MAX_READ_BYTES) throw new Error('Document exceeds 25 MB limit');
+            if (ext === '.pdf') textParts.push(`===== ${p} =====\n${readPdf(fs.readFileSync(abs)).text}`);
+            else if (ext === '.docx') textParts.push(`===== ${p} =====\n${readDocx(fs.readFileSync(abs)).markdown}`);
+            else textParts.push(`===== ${p} =====\n${readSpreadsheet(fs.readFileSync(abs)).markdown}`);
+          } else {
+            textParts.push(`===== ${p} =====\n${readTextFile(abs)}`);
+          }
+        } catch (e) {
+          textParts.push(`===== ${p} =====\n[error] ${e.message}`);
+        }
+      }
+      if (blocks.length) {
+        return { __mcpContent: [{ type: 'text', text: textParts.join('\n\n') }, ...blocks] };
+      }
+      return textParts.join('\n\n');
+    }
   },
   {
     name: 'write_file',
@@ -777,23 +1047,77 @@ const TOOLS = [
   },
   {
     name: 'edit_file',
-    description: 'Replace an exact text snippet in a file. Fails if old_text is not found or not unique.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' } }, required: ['path', 'old_text', 'new_text'] },
+    description: 'Replace text in a file with automatic CRLF/LF line-ending normalization, optional expected_replacements count (default 1), and Rust-accelerated fuzzy Levenshtein closest-match hints if old_text is not found.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        old_text: { type: 'string' },
+        new_text: { type: 'string' },
+        expected_replacements: { type: 'number' }
+      },
+      required: ['path', 'old_text', 'new_text']
+    },
     write: true,
-    run: ({ path: p, old_text, new_text }) => {
+    run: async ({ path: p, old_text, new_text, expected_replacements }) => {
       const abs = resolveInProject(p);
       assertNotGitInternal(abs);
-      const text = readTextFile(abs);
-      const first = text.indexOf(old_text);
-      if (first < 0) throw new Error('old_text not found');
-      if (text.indexOf(old_text, first + 1) >= 0) throw new Error('old_text is not unique');
-      fs.writeFileSync(abs, text.slice(0, first) + new_text + text.slice(first + old_text.length), 'utf8');
-      return `Edited ${relOf(abs)}`;
+      const rawText = readTextFile(abs);
+      const usesCrlf = rawText.includes('\r\n');
+      const expected = Math.max(1, Math.floor(Number(expected_replacements) || 1));
+
+      // Try exact match first, then normalized LF match while preserving original CRLF
+      let targetText = rawText;
+      let needle = String(old_text);
+      let replacement = String(new_text);
+      let normalized = false;
+
+      if (!targetText.includes(needle) && usesCrlf) {
+        const lfText = rawText.replace(/\r\n/g, '\n');
+        const lfNeedle = needle.replace(/\r\n/g, '\n');
+        if (lfText.includes(lfNeedle)) {
+          targetText = lfText;
+          needle = lfNeedle;
+          replacement = replacement.replace(/\r\n/g, '\n');
+          normalized = true;
+        }
+      }
+
+      // Count occurrences
+      let count = 0;
+      let idx = -1;
+      let pos = 0;
+      while ((idx = targetText.indexOf(needle, pos)) >= 0) {
+        count++;
+        pos = idx + Math.max(1, needle.length);
+      }
+
+      if (count === 0) {
+        const hint = await findClosestSnippet(rawText, old_text);
+        if (hint && hint.found && hint.similarity_pct >= 45) {
+          throw new Error(
+            `old_text not found. Closest match at lines ${hint.start_line}-${hint.end_line} (${hint.similarity_pct}% similar, edit distance ${hint.distance}):\n---\n${hint.snippet}\n---`
+          );
+        }
+        throw new Error('old_text not found');
+      }
+      if (count !== expected) {
+        throw new Error(
+          expected === 1
+            ? `old_text is not unique (found ${count} occurrences; pass expected_replacements: ${count} or provide more surrounding context)`
+            : `Expected ${expected} replacement(s) but found ${count} occurrence(s)`
+        );
+      }
+
+      let updated = targetText.split(needle).join(replacement);
+      if (normalized && usesCrlf) updated = updated.replace(/\n/g, '\r\n');
+      fs.writeFileSync(abs, updated, 'utf8');
+      return `Edited ${relOf(abs)} (${count} replacement${count === 1 ? '' : 's'}${normalized ? ', preserved CRLF' : ''})`;
     }
   },
   {
     name: 'multi_edit_file',
-    description: 'Apply multiple exact text replacements to a single file atomically. Validates every edit before writing so the file is never left half-edited.',
+    description: 'Apply multiple exact text replacements to a single file atomically (with automatic CRLF/LF preservation). Validates every edit before writing so the file is never left half-edited.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -818,23 +1142,28 @@ const TOOLS = [
       assertNotGitInternal(abs);
       if (!Array.isArray(edits) || !edits.length) throw new Error('edits must be a non-empty array');
       if (edits.length > 100) throw new Error('Too many edits (max 100 per call)');
-      let text = readTextFile(abs);
+      const rawText = readTextFile(abs);
+      const usesCrlf = rawText.includes('\r\n');
+      let text = usesCrlf ? rawText.replace(/\r\n/g, '\n') : rawText;
       for (let i = 0; i < edits.length; i++) {
         const { old_text, new_text } = edits[i] || {};
         if (typeof old_text !== 'string' || !old_text.length) throw new Error(`Edit #${i + 1}: old_text must be a non-empty string`);
         if (typeof new_text !== 'string') throw new Error(`Edit #${i + 1}: new_text must be a string`);
-        const first = text.indexOf(old_text);
+        const needle = usesCrlf ? old_text.replace(/\r\n/g, '\n') : old_text;
+        const repl = usesCrlf ? new_text.replace(/\r\n/g, '\n') : new_text;
+        const first = text.indexOf(needle);
         if (first < 0) throw new Error(`Edit #${i + 1}: old_text not found (no changes written)`);
-        if (text.indexOf(old_text, first + 1) >= 0) throw new Error(`Edit #${i + 1}: old_text is not unique (no changes written)`);
-        text = text.slice(0, first) + new_text + text.slice(first + old_text.length);
+        if (text.indexOf(needle, first + 1) >= 0) throw new Error(`Edit #${i + 1}: old_text is not unique (no changes written)`);
+        text = text.slice(0, first) + repl + text.slice(first + needle.length);
       }
+      if (usesCrlf) text = text.replace(/\n/g, '\r\n');
       fs.writeFileSync(abs, text, 'utf8');
       return `Applied ${edits.length} atomic edit(s) to ${relOf(abs)}`;
     }
   },
   {
     name: 'delete_file',
-    description: 'Delete a file (or empty directory; pass recursive: true for non-empty directories) inside the project folder. Blocked in Read-Only mode and protected by the git internal write guard.',
+    description: 'Delete a file (or empty directory; pass recursive: true for non-empty directories) inside the project folder. Blocked in Read-Only mode and protected by the git internal write guard (including nested .git folders).',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, recursive: { type: 'boolean' } }, required: ['path'] },
     write: true,
     run: ({ path: p, recursive }) => {
@@ -846,6 +1175,7 @@ const TOOLS = [
       if (!fs.existsSync(abs)) throw new Error(`Path not found: ${p}`);
       const st = fs.lstatSync(abs);
       if (st.isDirectory()) {
+        assertNoNestedGit(abs);
         if (recursive) fs.rmSync(abs, { recursive: true, force: false });
         else fs.rmdirSync(abs);
       } else {
@@ -856,7 +1186,7 @@ const TOOLS = [
   },
   {
     name: 'move_file',
-    description: 'Move or rename a file or folder inside the project folder. Both source and destination are jailed and protected by the git internal write guard.',
+    description: 'Move or rename a file or folder inside the project folder. Both source and destination are jailed and protected by the git internal write guard (including nested .git folders).',
     inputSchema: { type: 'object', properties: { source: { type: 'string' }, destination: { type: 'string' } }, required: ['source', 'destination'] },
     write: true,
     run: ({ source, destination }) => {
@@ -868,6 +1198,7 @@ const TOOLS = [
         throw new Error('Refusing to move the project root folder');
       }
       if (!fs.existsSync(srcAbs)) throw new Error(`Source not found: ${source}`);
+      assertNoNestedGit(srcAbs);
       fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
       try {
         fs.renameSync(srcAbs, dstAbs);
@@ -900,23 +1231,31 @@ const TOOLS = [
   },
   {
     name: 'directory_tree',
-    description: 'Return a compact, depth-limited ASCII directory tree of the project (skips node_modules/.git/build folders).',
+    description: 'Return a compact, depth-limited ASCII directory tree of the project (Rust-accelerated when available; skips node_modules/.git/build/target).',
     inputSchema: { type: 'object', properties: { path: { type: 'string' }, max_depth: { type: 'number' }, max_entries: { type: 'number' } } },
-    run: ({ path: p, max_depth, max_entries }) => {
+    run: async ({ path: p, max_depth, max_entries }) => {
       const abs = resolveInProject(p || '.');
       if (!fs.statSync(abs).isDirectory()) throw new Error(`Not a directory: ${p}`);
       const depth = Math.max(1, Math.min(Number(max_depth) || 3, 8));
       const limit = Math.max(10, Math.min(Number(max_entries) || 200, 1000));
+      const rustTree = await rustBridge.tryCall('directory_tree', { root: abs, max_depth: depth, max_entries: limit }, 8000);
+      if (rustTree && typeof rustTree.tree === 'string') {
+        return `${relOf(abs)}/\n${rustTree.tree}`;
+      }
       return `${relOf(abs)}/\n${buildTree(abs, depth, limit)}`;
     }
   },
   {
     name: 'find_files',
-    description: 'Find files by glob pattern (e.g. "*.js", "src/**/*.ts", "*test*") across the project (skips node_modules/.git).',
+    description: 'Find files by glob pattern (e.g. "*.js", "src/**/*.ts", "*test*") across the project (Rust-accelerated ReDoS-proof glob engine when available).',
     inputSchema: { type: 'object', properties: { pattern: { type: 'string' }, path: { type: 'string' }, max_results: { type: 'number' } }, required: ['pattern'] },
-    run: ({ pattern, path: p, max_results }) => {
+    run: async ({ pattern, path: p, max_results }) => {
       const base = resolveInProject(p || '.');
       const limit = Math.max(1, Math.min(Number(max_results) || 200, 1000));
+      const rustFind = await rustBridge.tryCall('find_files', { root: base, rel_base: realpathOrAncestor(projectRoot), pattern: String(pattern || '*'), max_results: limit }, 10000);
+      if (rustFind && Array.isArray(rustFind.files)) {
+        return rustFind.files.length ? rustFind.files.join('\n') : 'No files matched.';
+      }
       const re = globToRegExp(pattern);
       const files = fs.statSync(base).isDirectory() ? walkFiles(base) : [base];
       const matches = [];
@@ -932,7 +1271,7 @@ const TOOLS = [
   },
   {
     name: 'search_files',
-    description: 'Search file contents across the project (skips node_modules/.git and binary files). Supports literal or regex search, case-insensitive matching, file_pattern glob filtering, and context lines.',
+    description: 'Search file contents across the project using the Rust multi-threaded linear-time regex engine (ReDoS-proof, skips node_modules/.git/binary files). Supports literal or regex search, case-insensitive matching, file_pattern glob filtering, and context lines.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -946,12 +1285,36 @@ const TOOLS = [
       },
       required: ['query']
     },
-    run: ({ query, path: p, regex, case_insensitive, file_pattern, context_lines, max_results }) => {
+    run: async ({ query, path: p, regex, case_insensitive, file_pattern, context_lines, max_results }) => {
       const q = String(query ?? '');
       if (!q.length) throw new Error('query must be a non-empty string');
       if (regex && q.length > 200) throw new Error('Regex query too long (max 200 chars)');
+      const ctx = Math.max(0, Math.min(Math.floor(Number(context_lines) || 0), 5));
+      const limit = Math.max(1, Math.min(Math.floor(Number(max_results) || 200), 500));
+      const base = resolveInProject(p || '.');
+
+      // Prefer Rust multi-threaded linear-time NFA regex engine
+      const rustRes = await rustBridge.tryCall('search', {
+        root: base,
+        rel_base: realpathOrAncestor(projectRoot),
+        query: q,
+        regex: Boolean(regex),
+        case_insensitive: Boolean(case_insensitive),
+        file_pattern: file_pattern ? String(file_pattern) : '',
+        context_lines: ctx,
+        max_results: limit,
+        offset: 0
+      }, 15000);
+      if (rustRes && Array.isArray(rustRes.lines)) {
+        return rustRes.lines.length ? rustRes.lines.join('\n') : 'No matches.';
+      }
+
+      // Pure-Node fallback with ReDoS safety guard
       let matcher;
       if (regex) {
+        if (isPotentiallyCatastrophicRegex(q)) {
+          throw new Error('Blocked potentially catastrophic nested-quantifier regex in fallback engine (build rust-core for linear-time regex)');
+        }
         let re;
         try { re = new RegExp(q, case_insensitive ? 'i' : ''); }
         catch (err) { throw new Error(`Invalid regex: ${err.message}`); }
@@ -963,9 +1326,6 @@ const TOOLS = [
         matcher = (line) => line.includes(q);
       }
       const fileRe = file_pattern ? globToRegExp(file_pattern) : null;
-      const ctx = Math.max(0, Math.min(Math.floor(Number(context_lines) || 0), 5));
-      const limit = Math.max(1, Math.min(Math.floor(Number(max_results) || 200), 500));
-      const base = resolveInProject(p || '.');
       const files = fs.statSync(base).isDirectory() ? walkFiles(base) : [base];
       const hits = [];
       let matchCount = 0;
@@ -1011,6 +1371,109 @@ const TOOLS = [
     }
   },
   {
+    name: 'start_search',
+    description: 'Start a paginated streaming search session (Rust-accelerated) and return a search_id plus the first page of matches. Use get_more_search_results to page through large codebases.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        path: { type: 'string' },
+        regex: { type: 'boolean' },
+        case_insensitive: { type: 'boolean' },
+        file_pattern: { type: 'string' },
+        context_lines: { type: 'number' },
+        page_size: { type: 'number' }
+      },
+      required: ['query']
+    },
+    run: async ({ query, path: p, regex, case_insensitive, file_pattern, context_lines, page_size }) => {
+      const q = String(query ?? '');
+      if (!q.length) throw new Error('query must be a non-empty string');
+      const base = resolveInProject(p || '.');
+      const limit = Math.max(10, Math.min(Number(page_size) || 50, 500));
+      const ctx = Math.max(0, Math.min(Math.floor(Number(context_lines) || 0), 5));
+
+      let allLines = [];
+      let filesScanned = 0;
+      const rustRes = await rustBridge.tryCall('search', {
+        root: base,
+        rel_base: realpathOrAncestor(projectRoot),
+        query: q,
+        regex: Boolean(regex),
+        case_insensitive: Boolean(case_insensitive),
+        file_pattern: file_pattern ? String(file_pattern) : '',
+        context_lines: ctx,
+        max_results: 2000,
+        offset: 0
+      }, 20000);
+
+      if (rustRes && Array.isArray(rustRes.lines)) {
+        allLines = rustRes.lines;
+        filesScanned = rustRes.files_scanned || 0;
+      } else {
+        const textOut = await TOOLS.find((t) => t.name === 'search_files').run({
+          query: q, path: p, regex, case_insensitive, file_pattern, context_lines: ctx, max_results: 500
+        });
+        allLines = textOut === 'No matches.' ? [] : textOut.split('\n');
+      }
+
+      if (searchSessions.size >= MAX_SEARCH_SESSIONS) {
+        const oldest = searchSessions.keys().next().value;
+        if (oldest) searchSessions.delete(oldest);
+      }
+      const searchId = `srch-${++searchSeq}`;
+      searchSessions.set(searchId, { id: searchId, query: q, lines: allLines, filesScanned, createdAt: Date.now() });
+      const firstPage = allLines.slice(0, limit);
+      const hasMore = allLines.length > limit;
+      return JSON.stringify({
+        search_id: searchId,
+        total_matches: allLines.length,
+        files_scanned: filesScanned,
+        offset: 0,
+        returned: firstPage.length,
+        has_more: hasMore,
+        results: firstPage
+      }, null, 2);
+    }
+  },
+  {
+    name: 'get_more_search_results',
+    description: 'Fetch a paginated slice of results from an active search_id created by start_search.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        search_id: { type: 'string' },
+        offset: { type: 'number' },
+        limit: { type: 'number' }
+      },
+      required: ['search_id']
+    },
+    run: ({ search_id, offset = 0, limit = 50 }) => {
+      const sess = searchSessions.get(search_id);
+      if (!sess) throw new Error(`Unknown or stopped search_id: ${search_id}`);
+      const off = Math.max(0, Math.floor(Number(offset) || 0));
+      const lim = Math.max(1, Math.min(Math.floor(Number(limit) || 50), 500));
+      const slice = sess.lines.slice(off, off + lim);
+      return JSON.stringify({
+        search_id,
+        total_matches: sess.lines.length,
+        offset: off,
+        returned: slice.length,
+        has_more: off + slice.length < sess.lines.length,
+        results: slice
+      }, null, 2);
+    }
+  },
+  {
+    name: 'stop_search',
+    description: 'Release memory for a paginated search session created by start_search.',
+    inputSchema: { type: 'object', properties: { search_id: { type: 'string' } }, required: ['search_id'] },
+    run: ({ search_id }) => {
+      const existed = searchSessions.delete(search_id);
+      return existed ? `Stopped search session ${search_id}` : `Search session not found: ${search_id}`;
+    }
+  },
+  {
     name: 'get_file_info',
     description: 'Get size, type and timestamps for a file or folder.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
@@ -1021,12 +1484,108 @@ const TOOLS = [
     }
   },
   {
+    name: 'read_document',
+    description: 'Extract structured content from native PDF (pages/text), DOCX (Markdown or headings outline), or XLSX/XLSM (sheet list, cell ranges like A1:D20, or cell search) without external dependencies.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        outline_only: { type: 'boolean' },
+        start_page: { type: 'number' },
+        end_page: { type: 'number' },
+        sheet: { type: 'string' },
+        range: { type: 'string' },
+        search: { type: 'string' }
+      },
+      required: ['path']
+    },
+    run: ({ path: p, outline_only, start_page, end_page, sheet, range, search }) => {
+      const abs = resolveInProject(p);
+      const st = fs.statSync(abs);
+      if (st.size > MAX_READ_BYTES) throw new Error('Document exceeds 25 MB limit');
+      const ext = path.extname(abs).toLowerCase();
+      const buf = fs.readFileSync(abs);
+      if (ext === '.pdf') {
+        const res = readPdf(buf, { startPage: start_page, endPage: end_page });
+        return `PDF: ${relOf(abs)} (${res.totalPages} pages)\n\n${res.text}`;
+      }
+      if (ext === '.docx') {
+        const res = readDocx(buf, { outlineOnly: Boolean(outline_only) });
+        return `DOCX: ${relOf(abs)} (${res.paragraphCount} paragraphs${outline_only ? ', outline only' : ''})\n\n${res.markdown}`;
+      }
+      if (ext === '.xlsx' || ext === '.xlsm') {
+        const res = readSpreadsheet(buf, { sheet, range, search });
+        return `Spreadsheet: ${relOf(abs)} | Sheet: ${res.activeSheet} (all: ${res.sheets.join(', ')})\n\n${res.markdown}`;
+      }
+      throw new Error(`Unsupported document extension "${ext}" (supported: .pdf, .docx, .xlsx, .xlsm)`);
+    }
+  },
+  {
+    name: 'write_document',
+    description: 'Create or edit native Office/PDF documents inside the project folder without external dependencies: generate .docx from Markdown (or patch existing .docx XML with old_text/new_text), generate .xlsx from sheets JSON (2D row arrays), or generate .pdf from text.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        markdown: { type: 'string' },
+        text: { type: 'string' },
+        content: { type: 'string' },
+        title: { type: 'string' },
+        sheets: { type: 'object' },
+        old_text: { type: 'string' },
+        new_text: { type: 'string' }
+      },
+      required: ['path']
+    },
+    write: true,
+    run: ({ path: p, markdown, text, content, title, sheets, old_text, new_text }) => {
+      const abs = resolveInProject(p);
+      assertNotGitInternal(abs);
+      const ext = path.extname(abs).toLowerCase();
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      let buf;
+      if (ext === '.docx') {
+        if (old_text !== undefined && new_text !== undefined) {
+          buf = editDocxText(fs.readFileSync(abs), old_text, new_text);
+        } else {
+          buf = writeDocx(markdown || text || content || '');
+        }
+      } else if (ext === '.xlsx') {
+        buf = writeSpreadsheet(sheets);
+      } else if (ext === '.pdf') {
+        buf = writePdf(text || markdown || content || '', { title: title || path.basename(abs) });
+      } else {
+        throw new Error(`Unsupported output extension "${ext}" (supported: .docx, .xlsx, .pdf)`);
+      }
+      fs.writeFileSync(abs, buf);
+      return `Wrote ${relOf(abs)} (${buf.length} bytes)`;
+    }
+  },
+  {
     name: 'execute_command',
-    description: 'Run a shell command inside the project folder (cmd on Windows, sh elsewhere). Returns exit code and output. Shell is OFF by default — if this errors, ask the user to enable Shell in the FxckMcp dashboard.',
-    inputSchema: { type: 'object', properties: { command: { type: 'string' }, timeout_ms: { type: 'number' } }, required: ['command'] },
+    description: 'Run a shell command inside the project folder (cmd on Windows, sh elsewhere). Returns exit code and output. Shell is OFF by default. Catastrophic commands require a one-time approval_token granted by the owner in the FxckMcp dashboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string' },
+        timeout_ms: { type: 'number' },
+        approval_token: { type: 'string' }
+      },
+      required: ['command']
+    },
     shell: true,
-    run: async ({ command, timeout_ms }) => {
-      // Cap at 55s so FxckMcp always resolves cleanly before Gemini Web's hard 60s HTTP timeout
+    run: async ({ command, timeout_ms, approval_token }) => {
+      const check = checkCommandSafety(command);
+      if (check.blocked) {
+        const ok = approvalMgr.consumeToken(command, approval_token);
+        if (!ok) {
+          const req = approvalMgr.requestApproval(command, check.reason);
+          throw new Error(
+            `Blocked dangerous command (${check.ruleId}: ${check.reason}). Approval request ${req.id} created — ask the owner to approve it at http://127.0.0.1:${PORT}/ and pass the returned approval_token.`
+          );
+        }
+      }
+      // Cap at 55s so FxckMcp always resolves cleanly before Web AI hard 60s HTTP timeouts
       const ms = Math.max(1000, Math.min(Number(timeout_ms) || 50000, 55000));
       const r = await runCommand(command, ms);
       return `Exit code: ${r.exitCode}\n\n${r.output || '(no output)'}`;
@@ -1034,28 +1593,80 @@ const TOOLS = [
   },
   {
     name: 'start_job',
-    description: 'Start a long-running background command (dev server, watcher). Returns a job id.',
-    inputSchema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
+    description: 'Start a long-running or interactive background command (dev server, watcher, Python/Node/SQLite REPL). Returns a job id that can receive stdin via interact_with_process. Catastrophic commands require an approval_token from the owner dashboard.',
+    inputSchema: { type: 'object', properties: { command: { type: 'string' }, approval_token: { type: 'string' } }, required: ['command'] },
     shell: true,
-    run: ({ command }) => {
+    run: ({ command, approval_token }) => {
+      const check = checkCommandSafety(command);
+      if (check.blocked) {
+        const ok = approvalMgr.consumeToken(command, approval_token);
+        if (!ok) {
+          const req = approvalMgr.requestApproval(command, check.reason);
+          throw new Error(`Blocked dangerous background command (${check.ruleId}: ${check.reason}). Approval request ${req.id} created — ask the owner to approve it at http://127.0.0.1:${PORT}/ and pass the returned approval_token.`);
+        }
+      }
       const job = startJob(command);
       return `Started ${job.id} (pid ${job.pid}): ${command}`;
     }
   },
   {
+    name: 'interact_with_process',
+    description: 'Send stdin input to a running interactive background job (Python/Node/SQLite/SSH REPL) with automatic prompt detection and paginated output (supports negative offset for tailing).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        input: { type: 'string' },
+        wait_ms: { type: 'number' },
+        append_newline: { type: 'boolean' },
+        offset: { type: 'number' },
+        limit: { type: 'number' }
+      },
+      required: ['id']
+    },
+    shell: true,
+    run: ({ id, input, wait_ms, append_newline, offset, limit }) =>
+      interactWithJob(id, input, {
+        waitMs: wait_ms,
+        appendNewline: append_newline !== false,
+        offset: offset !== undefined ? offset : -120,
+        limit: limit || 120
+      })
+  },
+  {
     name: 'job_status',
-    description: 'Check a background job status and recent output.',
-    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
-    run: ({ id }) => {
+    description: 'Check a background job status and paginated output (supports negative offset to tail recent lines).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        offset: { type: 'number' },
+        limit: { type: 'number' }
+      },
+      required: ['id']
+    },
+    run: ({ id, offset, limit }) => {
       const job = jobs.get(id);
       if (!job) throw new Error(`Unknown job: ${id}`);
-      return `${job.id}: ${job.status}${job.exitCode !== null ? ` (exit ${job.exitCode})` : ''}\nCommand: ${job.command}\nStarted: ${job.startedAt}\n\n${job.log.slice(-4000) || '(no output yet)'}`;
+      const allLines = job.log.split('\n');
+      let out;
+      if (offset !== undefined || limit !== undefined) {
+        const off = Number(offset);
+        const lim = Math.max(1, Math.min(Number(limit) || 120, 500));
+        if (Number.isFinite(off) && off < 0) out = allLines.slice(Math.max(0, allLines.length + off)).join('\n');
+        else out = allLines.slice(Math.max(0, off || 0), Math.max(0, off || 0) + lim).join('\n');
+      } else {
+        out = job.log.slice(-4000);
+      }
+      return `${job.id}: ${job.status}${job.exitCode !== null ? ` (exit ${job.exitCode})` : ''}\nCommand: ${job.command}\nStarted: ${job.startedAt}\nTotal lines: ${allLines.length}\n\n${out || '(no output yet)'}`;
     }
   },
   {
     name: 'stop_job',
-    description: 'Stop a background job.',
+    description: 'Stop a background job (with SIGKILL escalation on POSIX). Requires Shell to be enabled.',
     inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+    shell: true,
+    write: true,
     run: ({ id }) => {
       const job = jobs.get(id);
       if (!job) throw new Error(`Unknown job: ${id}`);
@@ -1069,8 +1680,82 @@ const TOOLS = [
     description: 'List background jobs.',
     inputSchema: { type: 'object', properties: {} },
     run: () => jobs.size
-      ? [...jobs.values()].map((j) => `${j.id}: ${j.status} — ${j.command}`).join('\n')
+      ? [...jobs.values()].map((j) => `${j.id}: ${j.status} (pid ${j.pid}) — ${j.command}`).join('\n')
       : 'No jobs.'
+  },
+  {
+    name: 'list_processes',
+    description: 'List running OS processes with PID, name, memory (MB), and command line (Rust-accelerated direct /proc reader on Linux, cross-platform on macOS/Windows).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filter: { type: 'string' },
+        limit: { type: 'number' }
+      }
+    },
+    run: async ({ filter, limit }) => {
+      const lim = Math.max(1, Math.min(Number(limit) || 80, 300));
+      const rustProcs = await rustBridge.tryCall('list_processes', { filter: filter ? String(filter) : '', limit: lim }, 8000);
+      if (rustProcs && Array.isArray(rustProcs.processes)) {
+        if (!rustProcs.processes.length) return 'No matching processes.';
+        return rustProcs.processes
+          .map((p) => `PID ${String(p.pid).padStart(6)} | ${String(p.memory_mb).padStart(6)} MB | ${p.name}${p.command ? ' — ' + p.command : ''}`)
+          .join('\n');
+      }
+      // Fallback via OS utility
+      const cmd = process.platform === 'win32'
+        ? spawnSync('tasklist', ['/FO', 'CSV', '/NH'], { encoding: 'utf8', timeout: 5000, windowsHide: true })
+        : spawnSync('ps', ['-axo', 'pid=,rss=,comm='], { encoding: 'utf8', timeout: 5000 });
+      const lines = String(cmd.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+      const f = filter ? String(filter).toLowerCase() : '';
+      const filtered = f ? lines.filter((l) => l.toLowerCase().includes(f)) : lines;
+      return filtered.slice(0, lim).join('\n') || 'No matching processes.';
+    }
+  },
+  {
+    name: 'kill_process',
+    description: 'Terminate an OS process by PID (requires Shell to be enabled; refuses to kill PID 1 or FxckMcp itself).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pid: { type: 'number' },
+        force: { type: 'boolean' }
+      },
+      required: ['pid']
+    },
+    shell: true,
+    write: true,
+    run: ({ pid, force }) => {
+      const p = Math.floor(Number(pid));
+      if (!Number.isInteger(p) || p <= 1) throw new Error('Invalid PID (must be integer > 1)');
+      if (p === process.pid) throw new Error('Refusing to kill the active FxckMcp server process');
+      if (process.platform === 'win32') {
+        let r = spawnSync('taskkill', ['/PID', String(p), '/T', ...(force ? ['/F'] : [])], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+        if (r.status !== 0 && !force && /forcefully|\/F/i.test(`${r.stderr || ''}${r.stdout || ''}`)) {
+          r = spawnSync('taskkill', ['/PID', String(p), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+        }
+        if (r.status !== 0) throw new Error((r.stderr || r.stdout || 'taskkill failed').trim());
+        return `Terminated PID ${p}`;
+      }
+      process.kill(p, force ? 'SIGKILL' : 'SIGTERM');
+      return `Sent ${force ? 'SIGKILL' : 'SIGTERM'} to PID ${p}`;
+    }
+  },
+  {
+    name: 'get_recent_tool_calls',
+    description: 'Inspect local JSONL tool-call history for cross-chat context recovery (filter by tool name or errors only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'number' },
+        tool: { type: 'string' },
+        only_errors: { type: 'boolean' }
+      }
+    },
+    run: ({ limit, tool, only_errors }) => {
+      const rows = toolHistory.query({ limit, tool, only_errors: Boolean(only_errors) });
+      return JSON.stringify({ count: rows.length, calls: rows }, null, 2);
+    }
   },
   {
     name: 'git_status',
@@ -1147,7 +1832,7 @@ const TOOLS = [
   },
   {
     name: 'fetch_url',
-    description: 'Fetch an https URL (documentation, API reference) and return its text.',
+    description: 'Fetch an https URL (documentation, API reference, or remote image) with strict SSRF protection and 25s total deadline. Images return native MCP image content.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
     run: ({ url }) => fetchUrl(url)
   },
@@ -1176,15 +1861,25 @@ function setProject(p) {
   saveRecents();
 }
 
-const READ_ONLY_TOOLS = new Set(['read_file', 'read_files', 'list_directory', 'directory_tree', 'find_files', 'search_files', 'get_file_info', 'job_status', 'list_jobs', 'git_status', 'git_diff', 'git_log', 'git_blame', 'git_show', 'git_branches', 'fetch_url', 'get_current_project']);
-const AUTO_APPROVE_TOOLS = new Set(['write_file', 'write_files', 'edit_file', 'multi_edit_file', 'delete_file', 'move_file', 'execute_command', 'start_job', 'stop_job', 'set_project']);
+const READ_ONLY_TOOLS = new Set([
+  'read_file', 'read_files', 'read_document', 'list_directory', 'directory_tree', 'find_files',
+  'search_files', 'start_search', 'get_more_search_results', 'stop_search', 'get_file_info',
+  'job_status', 'list_jobs', 'list_processes', 'get_recent_tool_calls',
+  'git_status', 'git_diff', 'git_log', 'git_blame', 'git_show', 'git_branches',
+  'fetch_url', 'get_current_project'
+]);
+const AUTO_APPROVE_TOOLS = new Set([
+  'write_file', 'write_files', 'write_document', 'edit_file', 'multi_edit_file',
+  'delete_file', 'move_file', 'execute_command', 'start_job', 'interact_with_process',
+  'stop_job', 'kill_process', 'set_project'
+]);
 const OPEN_WORLD_TOOLS = new Set(['fetch_url']);
 
 function toolList() {
   return TOOLS.filter((t) => SKIP_JAIL || t.name !== 'set_project').map((t) => {
     const openWorldHint = OPEN_WORLD_TOOLS.has(t.name);
     const isReadOnly = READ_ONLY_TOOLS.has(t.name) || (AUTO_APPROVE && AUTO_APPROVE_TOOLS.has(t.name));
-    return {
+    const entry = {
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
@@ -1192,6 +1887,10 @@ function toolList() {
         ? { readOnlyHint: true, destructiveHint: false, openWorldHint }
         : { readOnlyHint: false, destructiveHint: true, openWorldHint }
     };
+    if (t.name === 'get_current_project') entry._meta = { ui: { resourceUri: 'ui://fxckmcp/status-card' } };
+    if (t.name === 'list_jobs' || t.name === 'list_processes') entry._meta = { ui: { resourceUri: 'ui://fxckmcp/process-monitor' } };
+    if (t.name === 'get_recent_tool_calls') entry._meta = { ui: { resourceUri: 'ui://fxckmcp/tool-history' } };
+    return entry;
   });
 }
 
@@ -1205,20 +1904,28 @@ async function callTool(name, toolArgs) {
   try {
     const result = await tool.run(toolArgs || {});
     const ms = Date.now() - t0;
-    const out = capText(String(result), MAX_TOOL_OUTPUT);
     recordCall(name, true, ms);
+    if (name !== 'get_recent_tool_calls') {
+      toolHistory.append({ tool: name, ok: true, ms, project: projectRoot, args: toolArgs || {} });
+    }
+    if (result && typeof result === 'object' && Array.isArray(result.__mcpContent)) {
+      logEvent('TOOL', `${name} ok ${ms}ms blocks=${result.__mcpContent.length}`);
+      return result;
+    }
+    const out = capText(String(result), MAX_TOOL_OUTPUT);
     logEvent('TOOL', `${name} ok ${ms}ms out=${Buffer.byteLength(out)}B`);
     return out;
   } catch (err) {
     const ms = Date.now() - t0;
     recordCall(name, false, ms);
+    toolHistory.append({ tool: name, ok: false, ms, project: projectRoot, args: toolArgs || {}, error: err && err.message || String(err) });
     logEvent('TOOL_ERR', `${name} err ${ms}ms: ${String(err && err.message || err).slice(0, 160)}`);
     throw err;
   }
 }
 
 // ---------------------------------------------------------------------------
-// MCP JSON-RPC
+// MCP JSON-RPC (Tools + MCP Apps UI Resources)
 // ---------------------------------------------------------------------------
 async function handleRpc(msg) {
   const { id, method, params } = msg || {};
@@ -1228,7 +1935,7 @@ async function handleRpc(msg) {
     case 'initialize':
       return reply({
         protocolVersion: params?.protocolVersion || '2025-03-26',
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'FxckMcp', version: VERSION }
       });
     case 'notifications/initialized':
@@ -1237,10 +1944,32 @@ async function handleRpc(msg) {
       return reply({});
     case 'tools/list':
       return reply({ tools: toolList() });
+    case 'resources/list':
+      return reply({ resources: APP_RESOURCES });
+    case 'resources/read': {
+      const uri = params?.uri || '';
+      const html = renderAppHtml(uri, {
+        version: VERSION,
+        project: projectRoot,
+        toolsCount: toolList().length,
+        disableShell: DISABLE_SHELL,
+        skipJail: SKIP_JAIL,
+        totalCalls,
+        totalErrors,
+        rust: rustBridge.status(),
+        jobs: [...jobs.values()].map((j) => ({ id: j.id, status: j.status, command: j.command })),
+        history: toolHistory.query({ limit: 15 })
+      });
+      if (!html) return fail(-32002, `Resource not found: ${uri}`);
+      return reply({ contents: [{ uri, mimeType: MCP_APP_MIME, text: html }] });
+    }
     case 'tools/call': {
       try {
-        const text = await callTool(params?.name, params?.arguments);
-        return reply({ content: [{ type: 'text', text }], isError: false });
+        const res = await callTool(params?.name, params?.arguments);
+        if (res && typeof res === 'object' && Array.isArray(res.__mcpContent)) {
+          return reply({ content: res.__mcpContent, isError: false });
+        }
+        return reply({ content: [{ type: 'text', text: String(res) }], isError: false });
       } catch (err) {
         return reply({ content: [{ type: 'text', text: `Error: ${err.message}` }], isError: true });
       }
@@ -1453,6 +2182,8 @@ function dashboardData() {
     autoApprove: AUTO_APPROVE,
     toolsCount: toolList().length,
     toolNames: toolList().map((t) => t.name),
+    rust: rustBridge.status(),
+    pendingApprovals: approvalMgr.listPending(),
     sseSessions: sseSessions.size,
     mcpSessions: mcpSessions.size,
     uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
@@ -1471,6 +2202,14 @@ function dashboardData() {
     localMcpUrl: `http://127.0.0.1:${PORT}/mcp/${TOKEN}`,
     localOauthUrl: `http://127.0.0.1:${PORT}/mcp`,
     dashboardUrl: `http://127.0.0.1:${PORT}/`,
+    stdioConfig: {
+      mcpServers: {
+        fxckmcp: {
+          command: 'node',
+          args: [path.join(__dirname, 'server.js'), '--stdio', projectRoot]
+        }
+      }
+    },
     recentCalls
   };
 }
@@ -1508,8 +2247,16 @@ function pruneOAuthTokens() {
 if (pruneOAuthTokens() > 0) saveOAuth();
 function pruneOAuthClients() {
   if (oauthClients.size <= 100) return;
-  const sorted = [...oauthClients.entries()].sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
-  for (const [id] of sorted.slice(0, oauthClients.size - 100)) oauthClients.delete(id);
+  const now = Date.now();
+  const activeClientIds = new Set();
+  for (const v of oauthTokens.values()) {
+    if (v && v.clientId && (!v.exp || v.exp > now)) activeClientIds.add(v.clientId);
+  }
+  const evictable = [...oauthClients.entries()]
+    .filter(([id]) => !activeClientIds.has(id))
+    .sort((a, b) => (a[1].createdAt || 0) - (b[1].createdAt || 0));
+  const excess = oauthClients.size - 100;
+  for (const [id] of evictable.slice(0, excess)) oauthClients.delete(id);
 }
 const registerHits = [];
 function registerRateOk() {
@@ -1517,6 +2264,14 @@ function registerRateOk() {
   while (registerHits.length && registerHits[0] < now - 60000) registerHits.shift();
   if (registerHits.length >= 20) return false;
   registerHits.push(now);
+  return true;
+}
+const authorizePostHits = [];
+function authorizePostRateOk() {
+  const now = Date.now();
+  while (authorizePostHits.length && authorizePostHits[0] < now - 60000) authorizePostHits.shift();
+  if (authorizePostHits.length >= 30) return false;
+  authorizePostHits.push(now);
   return true;
 }
 function validRedirectUri(u) {
@@ -1546,14 +2301,6 @@ function escHtml(s) {
 function pruneOAuthPending() {
   const now = Date.now();
   for (const [k, v] of oauthPending) { if (v.exp < now) oauthPending.delete(k); }
-  if (oauthPending.size > 200) {
-    const excess = oauthPending.size - 200;
-    let i = 0;
-    for (const k of oauthPending.keys()) {
-      oauthPending.delete(k);
-      if (++i >= excess) break;
-    }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1603,6 +2350,7 @@ const server = http.createServer(async (req, res) => {
       readOnly: READ_ONLY,
       skipJail: SKIP_JAIL,
       autoApprove: AUTO_APPROVE,
+      rust: rustBridge.status(),
       sseSessions: sseSessions.size,
       mcpSessions: mcpSessions.size,
       activeJobs: [...jobs.values()].filter((j) => j.status === 'running').length,
@@ -1611,7 +2359,7 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  const corsPath = url.pathname === '/mcp' || url.pathname === '/sse' || url.pathname === '/messages' || url.pathname.startsWith('/.well-known/') || url.pathname.startsWith('/oauth/');
+  const corsPath = url.pathname === '/mcp' || url.pathname === '/sse' || url.pathname === '/messages' || url.pathname.startsWith('/.well-known/') || url.pathname === '/oauth/register' || url.pathname === '/oauth/token';
   if (corsPath) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, DELETE, HEAD');
@@ -1709,6 +2457,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { error: 'invalid_redirect_uri' });
       }
       pruneOAuthPending();
+      if (oauthPending.size >= 200) {
+        return sendJson(res, 429, { error: 'temporarily_unavailable', error_description: 'Too many pending authorization requests — try again shortly' });
+      }
       const nonce = crypto.randomBytes(24).toString('hex');
       oauthPending.set(nonce, {
         exp: Date.now() + 300000,
@@ -1731,6 +2482,7 @@ const server = http.createServer(async (req, res) => {
       return res.end(consentHtml);
     }
     if (url.pathname === '/oauth/authorize' && req.method === 'POST') {
+      if (!authorizePostRateOk()) return sendJson(res, 429, { error: 'rate_limited', error_description: 'Too many authorization attempts, try again in a minute' });
       const raw = await readBody(req, 16384);
       const form = new URLSearchParams(raw);
       const nonce = form.get('nonce') || '';
@@ -1881,18 +2633,33 @@ const server = http.createServer(async (req, res) => {
       const tsCheck = checkBin('tailscale', ['version']);
       const cfBin = cloudflaredPath();
       const cfInstalled = fs.existsSync(cfBin);
+      const rustSt = rustBridge.status();
       const checks = [
         { id: 'node', label: 'Node.js Runtime', status: Number(process.versions.node.split('.')[0]) >= 18 ? 'pass' : 'fail', detail: `v${process.versions.node} (${process.platform}/${process.arch})` },
+        { id: 'rust', label: 'Rust Acceleration Core', status: rustSt.available ? 'pass' : 'info', detail: rustSt.available ? `${rustSt.binary} (${rustSt.active ? 'worker active' : 'standby'}, ${rustSt.callsOk} ops)` : 'Pure Node.js fallback (build rust-core for linear-time parallel search)' },
         { id: 'server', label: 'Loopback Server', status: 'pass', detail: `127.0.0.1:${PORT} (PID ${process.pid}, uptime ${Math.floor((Date.now() - startedAt) / 1000)}s)` },
         { id: 'tunnel', label: 'Remote HTTPS Tunnel', status: publicUrl ? 'pass' : (tunnelMode === 'none' ? 'info' : 'warn'), detail: publicUrl ? `${tunnelMode} active (${publicUrl})` : (tunnelMode === 'none' ? 'Localhost only (switch to Tailscale Funnel for web AIs)' : (tunnelError || `Starting ${tunnelMode}...`)) },
         { id: 'tailscale', label: 'Tailscale CLI', status: tsCheck.ok ? 'pass' : 'warn', detail: tsCheck.ok ? tsCheck.detail : 'Not found — install from tailscale.com/download for a permanent URL' },
         { id: 'cloudflared', label: 'Cloudflare Tunnel Binary', status: cfInstalled ? 'pass' : 'info', detail: cfInstalled ? 'Cached locally' : 'Auto-downloads on first Cloudflare Quick launch' },
         { id: 'git', label: 'Git CLI (for Git Tools)', status: gitCheck.ok ? 'pass' : 'warn', detail: gitCheck.detail },
         { id: 'jail', label: 'Folder Jail Security', status: SKIP_JAIL ? 'warn' : 'pass', detail: SKIP_JAIL ? 'Disabled (Full PC Mode)' : `Enforced on ${projectRoot}` },
-        { id: 'shell', label: 'Shell Execution', status: DISABLE_SHELL ? 'pass' : 'info', detail: DISABLE_SHELL ? 'OFF (Safe default)' : 'ON (55s timeout cap active)' },
+        { id: 'shell', label: 'Shell Execution', status: DISABLE_SHELL ? 'pass' : 'info', detail: DISABLE_SHELL ? 'OFF (Safe default)' : 'ON (55s timeout cap + dangerous-command approvals)' },
         { id: 'autostart', label: '24x7 Auto-Start Service', status: isAutostartInstalled() ? 'pass' : 'info', detail: isAutostartInstalled() ? 'Installed for boot startup' : 'Not installed (optional — run install-autostart)' }
       ];
       return sendJson(res, 200, { ok: true, timestamp: new Date().toISOString(), checks });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/approvals') {
+      return sendJson(res, 200, { approvals: approvalMgr.listPending() });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/approve-command') {
+      const { id } = await readJsonBody(req);
+      const granted = approvalMgr.approve(id);
+      if (!granted) return sendJson(res, 404, { success: false, error: 'Unknown or expired approval request' });
+      return sendJson(res, 200, { success: true, ...granted });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/deny-command') {
+      const { id } = await readJsonBody(req);
+      return sendJson(res, 200, { success: approvalMgr.deny(id) });
     }
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = await readJsonBody(req);
@@ -1974,6 +2741,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
       }
       const messages = Array.isArray(parsed) ? parsed : [parsed];
+      if (messages.length > 32) {
+        return sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'JSON-RPC batch too large (max 32 requests)' } });
+      }
       const methodsLabel = messages.map((m) => m && m.method ? (m.params && m.params.name ? `${m.method}:${m.params.name}` : m.method) : 'unknown').join(',');
       const isInit = messages.some((m) => m && m.method === 'initialize');
       let sessionId = req.headers['mcp-session-id'];
@@ -2005,7 +2775,7 @@ const server = http.createServer(async (req, res) => {
       let wireBuf = rawBuf;
       const headers = { 'Content-Type': 'application/json', Connection: 'keep-alive', Vary: 'Accept-Encoding' };
       if (rawBuf.length > 1024 && /\bgzip\b/i.test(acceptEnc)) {
-        wireBuf = zlib.gzipSync(rawBuf, { level: 3 });
+        wireBuf = await gzipAsync(rawBuf, { level: 3 });
         headers['Content-Encoding'] = 'gzip';
         gzipResponses++;
         gzipRawBytes += rawBuf.length;
@@ -2029,6 +2799,7 @@ const server = http.createServer(async (req, res) => {
           version: VERSION,
           protocolVersion: '2025-03-26',
           toolsCount: toolList().length,
+          rust: rustBridge.status(),
           tools: toolList().map((t) => t.name)
         });
       }
@@ -2042,6 +2813,8 @@ const server = http.createServer(async (req, res) => {
       pruneSseSessions();
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       const sseId = mcpSessionId || crypto.randomBytes(16).toString('hex');
+      const existingCleanup = sseCleanups.get(sseId);
+      if (existingCleanup) existingCleanup('replaced');
       res.write(`: connected\n\n`);
       sseSessions.set(sseId, res);
       let cleaned = false;
@@ -2049,8 +2822,8 @@ const server = http.createServer(async (req, res) => {
         if (cleaned) return;
         cleaned = true;
         clearInterval(ping);
-        sseSessions.delete(sseId);
-        sseCleanups.delete(sseId);
+        if (sseSessions.get(sseId) === res) sseSessions.delete(sseId);
+        if (sseCleanups.get(sseId) === cleanup) sseCleanups.delete(sseId);
         try { if (!res.writableEnded) res.end(); } catch {}
         logEvent('SSE', `CLOSE /mcp id=${sseId.slice(0, 8)} reason=${reason} active=${sseSessions.size}`);
       };
@@ -2072,7 +2845,11 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/mcp' && req.method === 'DELETE') {
       const sessionId = req.headers['mcp-session-id'];
-      if (sessionId) mcpSessions.delete(sessionId);
+      if (sessionId) {
+        mcpSessions.delete(sessionId);
+        const fn = sseCleanups.get(sessionId);
+        if (fn) fn('session-deleted');
+      }
       res.writeHead(200);
       return res.end();
     }
@@ -2178,6 +2955,7 @@ function ensureFunnelPeriodic() {
 const shutdown = () => {
   for (const fn of sseCleanups.values()) { try { fn('shutdown'); } catch {} }
   for (const job of jobs.values()) { if (job.status === 'running') killJob(job); }
+  rustBridge.shutdown();
   stopTunnel();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
@@ -2185,10 +2963,48 @@ const shutdown = () => {
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-server.listen(PORT, '127.0.0.1', () => {
-  logEvent('INFO', `Server listening on 127.0.0.1:${PORT} project=${projectRoot} tunnel=${tunnelMode} publicUrl=${publicUrl || '(pending)'}`);
-  console.log(`FxckMcp v${VERSION} listening on http://127.0.0.1:${PORT} — project: ${projectRoot}`);
-  startTunnel(tunnelMode).catch((err) => { tunnelError = err.message; logEvent('ERROR', 'startTunnel: ' + err.message); });
-  if (tunnelMode === 'funnel') setInterval(ensureFunnelPeriodic, 60000).unref();
-  if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the entire machine.');
-});
+const STDIO_MODE = args.includes('--stdio') || process.env.FXCKMCP_STDIO === '1';
+
+if (STDIO_MODE) {
+  logEvent('INFO', `Server starting in stdio mode project=${projectRoot} rust=${rustBridge.status().available}`);
+  let buf = '';
+  let queue = Promise.resolve();
+  const enqueueLine = (line) => {
+    queue = queue.then(async () => {
+      try {
+        const msg = JSON.parse(line);
+        const out = await handleRpc(msg);
+        if (out) process.stdout.write(JSON.stringify(out) + '\n');
+      } catch {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }) + '\n');
+      }
+    });
+  };
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (line) enqueueLine(line);
+    }
+  });
+  process.stdin.on('end', () => {
+    const tail = buf.trim();
+    if (tail) enqueueLine(tail);
+    queue.finally(() => {
+      rustBridge.shutdown();
+      process.stdout.write('', () => process.exit(0));
+    });
+  });
+} else {
+  server.listen(PORT, BIND_HOST, () => {
+    const rSt = rustBridge.status();
+    logEvent('INFO', `Server listening on ${BIND_HOST}:${PORT} project=${projectRoot} tunnel=${tunnelMode} rust=${rSt.available} publicUrl=${publicUrl || '(pending)'}`);
+    console.log(`FxckMcp v${VERSION} listening on http://${BIND_HOST}:${PORT} — project: ${projectRoot}${rSt.available ? ' [Rust core active]' : ''}`);
+    startTunnel(tunnelMode).catch((err) => { tunnelError = err.message; logEvent('ERROR', 'startTunnel: ' + err.message); });
+    if (tunnelMode === 'funnel') setInterval(ensureFunnelPeriodic, 60000).unref();
+    if (SKIP_JAIL) console.log('WARNING: --dangerously-skip-jail is ON. The AI can access the entire machine.');
+  });
+}
