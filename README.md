@@ -3,202 +3,254 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.2.0"></a>
+  <a href="https://github.com/zackruce/fxckmcp/releases/latest"><img src="https://img.shields.io/badge/Release-v1.3.0-22c55e.svg?logo=github&logoColor=white" alt="Release v1.3.0"></a>
   <a href="AGENTS.md"><img src="https://img.shields.io/badge/AI%20Ready-AGENTS.md%20%7C%20llms.txt-a855f7.svg" alt="AI Ready"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7c5cff.svg" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-%3E%3D18-10b981.svg" alt="Node.js 18+">
   <img src="https://img.shields.io/badge/Dependencies-Zero-22d3ee.svg" alt="Zero Dependencies">
+  <img src="https://img.shields.io/badge/Tools-27%20Built--In-38bdf8.svg" alt="27 Built-In Tools">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2B%20SSE%20%2B%20OAuth%202.1-f59e0b.svg" alt="MCP Protocol">
-  <img src="https://img.shields.io/badge/Stress%20Test-1%2C791%20req%2Fs%20%7C%200%20errors-10b981.svg" alt="Benchmarks">
 </p>
 
 <p align="center">
-  <a href="#download--releases">Download &amp; Releases</a> &bull;
-  <a href="#60-second-quick-start">Quick Start</a> &bull;
-  <a href="#tailscale-funnel-vs-cloudflare-quick-tunnel-read-this-first">Tailscale vs. Cloudflare</a> &bull;
-  <a href="#connecting-your-web-ai-step-by-step">Connect Web AI</a> &bull;
+  <a href="#how-it-works-in-10-seconds">How It Works</a> &bull;
+  <a href="#complete-beginner-setup-guide-no-local-ai-needed">Beginner Setup</a> &bull;
+  <a href="#tailscale-funnel-vs-cloudflare-quick-tunnel">Tailscale vs. Cloudflare</a> &bull;
+  <a href="#connect-your-web-ai-step-by-step">Connect ChatGPT / Claude / Gemini</a> &bull;
+  <a href="#the-local-dashboard">Dashboard Tour</a> &bull;
   <a href="#security-model--quick-preset-modes">Security</a> &bull;
-  <a href="#stress-test--compression-benchmarks">Benchmarks</a> &bull;
-  <a href="AGENTS.md">AGENTS.md</a> &bull;
-  <a href="llms.txt">llms.txt</a>
+  <a href="#all-27-built-in-tools--cli-reference">27 Tools &amp; CLI</a> &bull;
+  <a href="AGENTS.md">AGENTS.md</a>
 </p>
 
 # FxckMcp
 
-**Give Claude Web, ChatGPT, and Gemini Web safe, instant access to your PC — without installing Claude Code, Codex, or a heavy AI IDE.**
+**Give ChatGPT, Claude Web, and Gemini Web / Stitch safe, instant access to your PC — without installing Claude Code, Codex, or a heavy AI IDE.**
 
-Most people already pay for Claude, ChatGPT, or Gemini in their browser. You shouldn't need another CLI subscription, a complicated IDE setup, or 400 npm packages just to let your AI read your files, edit code, inspect `git diff`, or run tests on your computer.
+Most people already pay for **ChatGPT**, **Claude**, or **Gemini** in their browser. You shouldn't need another CLI subscription, a complicated IDE setup, or 400 npm packages just to let your browser AI read your files, edit code, inspect `git diff`, or run tests on your computer.
 
-**FxckMcp** is a single, zero-dependency Node.js bridge with a built-in dark-mode dashboard. Start it in 10 seconds, paste one link into your browser AI, and you're done.
-
----
-
-## Why FxckMcp?
-
-- **Built for Browser AI Users:** Works out of the box with **Claude Web** (`claude.ai`), **ChatGPT** (`chatgpt.com`), and **Gemini Web** over MCP (Streamable HTTP `/mcp`, legacy `/sse`, and OAuth 2.1 + PKCE).
-- **Zero Dependencies:** Pure Node.js 18+ standard library. No `npm install`, no build step, no supply-chain bloat.
-- **Safe by Default:** Files are locked inside your chosen **Folder Jail** (symlink and path-traversal hardened), **Shell is OFF by default**, and the **Dashboard is loopback-only** (`127.0.0.1`, never exposed through any tunnel).
-- **24x7 Headless Boot Startup:** One command (`fxckmcp install-autostart --funnel`) sets up silent background startup on Windows, macOS, or Linux with automatic crash recovery and zero console windows.
-- **Hardened Transport:** Gzip compression (**91% payload reduction**), `TCP_NODELAY`, SSE keep-alives, 50 MB body limit, rotating logs, and a 55-second shell timeout tuned to beat Gemini Web's 60-second `DEADLINE_EXCEEDED` cutoff.
+**FxckMcp** is a single, **zero-dependency** Node.js bridge with a built-in dark-mode dashboard. Install it in 2 minutes, paste one secure link into your browser AI, and you're done.
 
 ---
 
-## Architecture
+## How It Works (In 10 Seconds)
+
+```text
+  [ Your Browser AI ]         [ Encrypted HTTPS Tunnel ]         [ Your PC (FxckMcp) ]
+  ChatGPT / Claude /    --->  Tailscale Funnel (Permanent)  --->  127.0.0.1:9494
+  Gemini Web / Stitch         or Cloudflare Quick (Trial)         • Folder Jail ON
+                                                                  • Shell OFF by default
+                                                                  • 27 Local PC Tools
+                                                                  • Private Dashboard UI
+```
+
+1. **You run FxckMcp on your PC** (one lightweight Node.js process, zero npm packages).
+2. **A free HTTPS tunnel** (Tailscale Funnel or Cloudflare Quick) gives your PC a private, token-protected `https://.../mcp/<token>` URL so cloud AIs can talk to it safely.
+3. **You paste that URL into ChatGPT, Claude, or Gemini Web / Stitch.** Now your AI can read/edit files, search your project, check Git history, and (optionally) run commands — all controlled from your private local dashboard at `http://127.0.0.1:9494/`.
 
 <p align="center">
   <img src="docs/architecture.svg" alt="FxckMcp Architecture and Security Boundary" width="100%" />
 </p>
 
-<details>
-<summary><strong>🗺️ Expand Interactive Mermaid Architecture Flowchart</strong></summary>
+---
 
-<br />
+## Complete Beginner Setup Guide (No Local AI Needed!)
 
-```mermaid
-flowchart LR
-    A[Claude Web / ChatGPT / Gemini Web] -->|HTTPS + Bearer or OAuth 2.1| B{Encrypted Tunnel}
-    B -->|Recommended 24x7| C[Tailscale Funnel<br/>Permanent URL Forever]
-    B -->|Zero-Account Trial| D[Cloudflare Quick Tunnel<br/>Temporary URL]
-    C --> E[FxckMcp Local Server<br/>127.0.0.1:9494]
-    D --> E
-    E --> F[Security Guardrails<br/>Folder Jail + Shell Opt-In + SSRF Block]
-    F --> G[27 Local PC Tools<br/>Files, Tree, Search, Git, Shell, Jobs]
-    H[Local Browser Only] -->|Loopback + Admin Secret| I[Dark-Mode Dashboard]
-    I --> E
+Never used MCP or Node.js before? Follow these 5 numbered steps from top to bottom. It takes about **3 minutes**.
+
+> **Already have a local AI coding agent?** You can skip the manual steps: just give `https://github.com/zackruce/fxckmcp` to your local AI and tell it *"Clone and set up FxckMcp on my PC"* — it will follow [`AGENTS.md`](AGENTS.md) automatically.
+
+### Step 1: Install Node.js (Free, 1 Minute)
+
+FxckMcp runs on **Node.js 18 or newer** with **zero external packages**.
+
+- Go to **[nodejs.org](https://nodejs.org/)**, download the **LTS** installer for Windows, macOS, or Linux, and click Next through the installer.
+- Verify it worked by opening **PowerShell** (Windows) or **Terminal** (macOS/Linux) and typing:
+  ```bash
+  node -v
+  ```
+  You should see something like `v22.x.x` (anything `v18` or higher works).
+
+---
+
+### Step 2: Download FxckMcp (Pick One Method)
+
+#### Method A — Download ZIP (Easiest if you don't have Git)
+1. Go to **[GitHub Releases (`v1.3.0`)](https://github.com/zackruce/fxckmcp/releases/latest)** and download **Source code (zip)**.
+2. Unzip it somewhere easy to find — for example `C:\fxckmcp` on Windows or `~/fxckmcp` on macOS/Linux.
+3. Open **PowerShell** / **Terminal** and go into that folder:
+   ```bash
+   cd C:\fxckmcp          # Windows example
+   # cd ~/fxckmcp         # macOS / Linux example
+   ```
+
+#### Method B — One-Line Installer (Requires Git)
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/zackruce/fxckmcp/main/install.ps1 | iex
+  ```
+- **macOS / Linux (Terminal):**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/zackruce/fxckmcp/main/install.sh | bash
+  ```
+
+#### Method C — Git Clone
+```bash
+git clone https://github.com/zackruce/fxckmcp.git
+cd fxckmcp
 ```
 
-</details>
-
 ---
 
-## Download & Releases
+### Step 3: Start FxckMcp
 
-Download a standalone release archive directly from **[GitHub Releases (v1.2.0)](https://github.com/zackruce/fxckmcp/releases/latest)** (zero npm dependencies, just unzip and run with Node.js 18+):
+Pick how you want to start:
 
-- **[`v1.2.0` Release & Source Archives](https://github.com/zackruce/fxckmcp/releases/tag/v1.2.0)** (Windows / macOS / Linux)
+- **Fastest 10-second test (no account needed):**
+  ```bash
+  node fxckmcp.js . --cloudflare
+  ```
+- **Recommended permanent setup (after Step 4 Tailscale setup):**
+  ```bash
+  node fxckmcp.js . --funnel
+  ```
 
-> **Prefer automated setup?** Give `https://github.com/zackruce/fxckmcp` to your local AI and ask it to clone and set it up on your PC (it will follow [`AGENTS.md`](AGENTS.md)).
+Your browser will automatically open the private local dashboard at **`http://127.0.0.1:9494/`**.
 
----
-
-## 60-Second Quick Start
+> **Tip:** Replace `.` with the path to any project folder you want your AI to access, e.g. `node fxckmcp.js "C:\Users\You\Documents\my-app" --funnel`. You can also switch folders anytime inside the dashboard with the **Browse Folder...** button.
 
 <p align="center">
   <img src="docs/terminal.svg" alt="FxckMcp CLI Quickstart and 24x7 Headless Startup Showcase" width="100%" />
 </p>
 
-### Prerequisite
-Install **Node.js 18 or newer** from [nodejs.org](https://nodejs.org/). That's it.
+---
 
-### Option A — One-Line Install
+### Step 4: Get a Permanent HTTPS URL with Tailscale Funnel (2 Minutes)
 
-**Windows (PowerShell):**
-```powershell
-irm https://raw.githubusercontent.com/zackruce/fxckmcp/main/install.ps1 | iex
-```
+Browser AIs (ChatGPT, Claude Web, Gemini Web / Stitch) run in the cloud, so they **cannot** connect to `http://127.0.0.1:9494` directly. They need a secure `https://` URL.
 
-**macOS / Linux:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/zackruce/fxckmcp/main/install.sh | bash
-```
+**Tailscale Funnel** (free personal plan) gives your PC **one permanent HTTPS URL forever** that survives restarts and reboots:
 
-### Option B — Clone & Run Directly
-
-```bash
-git clone https://github.com/zackruce/fxckmcp.git
-cd fxckmcp
-node fxckmcp.js doctor          # Check Node, Git, Tailscale, port availability
-node fxckmcp.js . --cloudflare  # Try instantly with zero accounts (or --funnel for permanent URL)
-```
-
-Your browser will automatically open the local dark-mode dashboard at `http://127.0.0.1:9494/`. Copy the **MCP URL** at the top and paste it into Claude, ChatGPT, or Gemini.
+1. Download and install Tailscale from **[tailscale.com/download](https://tailscale.com/download)** and sign in with Google, GitHub, or Microsoft.
+2. Open the **[Tailscale Admin Console -> DNS](https://login.tailscale.com/admin/dns)** and toggle ON both **MagicDNS** and **HTTPS Certificates**.
+3. Open PowerShell / Terminal and run:
+   ```bash
+   tailscale funnel --bg 9494
+   ```
+   *(If Tailscale prints a one-time approval URL to enable Funnel on your tailnet, click it and click **Enable**.)*
+4. Start FxckMcp in Funnel mode (or click **Tailscale Funnel** inside the dashboard):
+   ```bash
+   node fxckmcp.js . --funnel
+   ```
+5. Look at the top of your dashboard (`http://127.0.0.1:9494/`) — you now have a permanent URL like:
+   ```text
+   https://<your-pc>.<your-tailnet>.ts.net/mcp/<your-secret-token>
+   ```
+   It will **never change**, even after restarting your PC.
 
 ---
 
-## Tailscale Funnel vs. Cloudflare Quick Tunnel (Read This First!)
+### Step 5: Paste Your MCP URL Into Your Web AI
 
-FxckMcp supports two free ways to give your browser AI a secure HTTPS link to your PC. **Choose the right one for how you work:**
+Click **Copy MCP URL** at the top of the dashboard (`http://127.0.0.1:9494/`), then follow the exact steps for your AI below.
+
+---
+
+## Connect Your Web AI (Step-by-Step)
+
+The FxckMcp dashboard also includes an interactive **Connect Your AI Wizard** with these exact steps and one-click copy buttons.
+
+<details open>
+<summary><strong>🟢 1. ChatGPT (<code>chatgpt.com</code> — Connectors / Apps)</strong></summary>
+
+<br />
+
+1. Open **[chatgpt.com](https://chatgpt.com)** in your browser.
+2. Click your profile icon -> **Settings** -> **Apps & Connectors** *(if you see **Advanced Settings**, turn on **Developer Mode**)*.
+3. Click **Create** / **Add MCP Server** (or **New Connector**).
+4. Set **Name** to `FxckMcp`.
+5. **Choose your authentication method:**
+   - **Easiest (Token-in-URL):** Paste your primary **MCP URL** (`https://<pc>.<tailnet>.ts.net/mcp/<token>`) and select **No Auth** (your secret bearer token is already inside the URL).
+   - **OAuth 2.1 + PKCE:** Click **More URLs** in the FxckMcp dashboard, copy the **OAuth 2.1 URL** (`https://<pc>.<tailnet>.ts.net/mcp`), select **OAuth**, leave Client ID/Secret blank (FxckMcp supports Dynamic Client Registration automatically), and approve the one-time consent screen with your owner token.
+6. Click **Save / Create**, enable `FxckMcp` in a new chat, and ask:
+   > *"List the files in my active project folder and summarize what this project does."*
+
+</details>
+
+<details open>
+<summary><strong>🟠 2. Claude (<code>claude.ai</code> &amp; Claude Desktop Custom Connectors)</strong></summary>
+
+<br />
+
+1. Open **[claude.ai](https://claude.ai)** (or **Claude Desktop**).
+2. Go to **Settings** -> **Connectors** -> **Add custom connector**.
+3. Set **Name** to `FxckMcp`.
+4. Paste your **MCP URL** (`https://<pc>.<tailnet>.ts.net/mcp/<token>`) into the **Remote MCP server URL** box.
+5. Leave **OAuth Client ID** and **OAuth Client Secret** blank (authentication is already handled by your secret token in the URL) and click **Add**.
+6. Start a new chat, verify `FxckMcp` is enabled in the tools/connectors menu, and ask:
+   > *"List the files in my active project folder and summarize what this project does."*
+
+</details>
+
+<details open>
+<summary><strong>🔵 3. Gemini Web / Stitch / Antigravity &amp; Gemini CLI</strong></summary>
+
+<br />
+
+**For Gemini Web / Stitch (Cloud MCP Host):**
+1. Open your workspace **Integrations / MCP Connectors** settings and click **Add MCP Server** (Streamable HTTP).
+2. Paste your public HTTPS **MCP URL** (`https://<pc>.<tailnet>.ts.net/mcp/<token>`) and save.
+3. **Recommended for smooth multi-step coding:** If your host restricts non-read-only tools by default, enable **Auto-Approve Hints** in Section 2 of the FxckMcp dashboard (or allow write/shell tools in your connector provider settings).
+4. FxckMcp automatically caps shell commands at **55 seconds** and gzip-compresses responses (**91% smaller**) so Gemini never hits its 60-second `DEADLINE_EXCEEDED` timeout.
+
+**For Gemini CLI / Antigravity (Local MCP Host):**
+Add this to `~/.gemini/settings.json` (works with either your Localhost URL or your Tailscale Funnel URL — you can copy the ready-made JSON right from the **Gemini / CLI** tab in the dashboard):
+```json
+{
+  "mcpServers": {
+    "fxckmcp": {
+      "httpUrl": "http://127.0.0.1:9494/mcp/<your-token>"
+    }
+  }
+}
+```
+
+</details>
+
+---
+
+## Tailscale Funnel vs. Cloudflare Quick Tunnel
+
+FxckMcp supports two free ways to give your browser AI a secure HTTPS link to your PC:
 
 | Feature | Tailscale Funnel (**Recommended**) | Cloudflare Quick Tunnel (Instant Trial) |
 | :--- | :--- | :--- |
 | **Account Required?** | Free personal Tailscale account (2-minute setup) | **None** — works in 10 seconds |
 | **URL Stability** | **1 Permanent URL Forever** (`https://<pc>.<tailnet>.ts.net/mcp/<token>`) | **New random URL every restart** (`*.trycloudflare.com`) |
-| **Re-pasting in Claude / ChatGPT / Gemini** | **Never** — survives restarts & PC reboots | Every single time you restart FxckMcp |
-| **AI Provider Reliability** | Rock-solid (no bot challenges) | Cloudflare occasionally blocks AI cloud IPs |
+| **Re-pasting in ChatGPT / Claude / Gemini** | **Never** — survives restarts & PC reboots | Every single time you restart FxckMcp |
+| **AI Provider Reliability** | Rock-solid (zero bot challenges) | Cloudflare occasionally challenges cloud AI IPs |
 | **24x7 Headless Boot Startup** | **Yes** — true set-and-forget | Not recommended (URL changes after reboot) |
 | **Cost** | Free (Tailscale Personal plan) | Free |
 
-> **TL;DR for beginners:** Use `--cloudflare` if you just want to test FxckMcp right now in 10 seconds. As soon as you like it, spend 2 minutes setting up **Tailscale Funnel** so you never have to copy-paste a connector URL again.
-
-<details open>
-<summary><strong>🧭 Beginner Step-by-Step: Setting Up Tailscale Funnel (2 Minutes)</strong></summary>
-
-<br />
-
-1. Download and install Tailscale from **[tailscale.com/download](https://tailscale.com/download)** and sign in with Google, GitHub, or Microsoft.
-2. Open the **[Tailscale Admin Console -> DNS](https://login.tailscale.com/admin/dns)** and turn on **MagicDNS** and **HTTPS Certificates**.
-3. Open a terminal and run:
-   ```bash
-   tailscale funnel --bg 9494
-   ```
-   *(If Tailscale prints a link to enable Funnel on your tailnet, click it once and click **Enable**.)*
-4. Start FxckMcp in Funnel mode:
-   ```bash
-   node fxckmcp.js . --funnel
-   ```
-5. Copy the permanent `https://<your-pc>.<your-tailnet>.ts.net/mcp/<token>` URL from the FxckMcp dashboard. It will **never change again**.
-
-</details>
+> **Beginner Rule of Thumb:** Use `--cloudflare` if you just want to try FxckMcp right now in 10 seconds. Once you like it, spend 2 minutes setting up **Tailscale Funnel** so you never have to re-paste a connector URL again.
 
 ---
 
-## Connecting Your Web AI (Step-by-Step)
+## The Local Dashboard
 
-Once FxckMcp is running, open the local dashboard (`http://127.0.0.1:9494/`), click **Copy MCP URL**, and expand the guide for your AI:
+Whenever FxckMcp is running, open **`http://127.0.0.1:9494/`** in your browser. It is **strictly private to your PC** (never accessible over the internet) and organized into 5 clear panels:
 
-<details open>
-<summary><strong>🟠 1. Claude Web (<code>claude.ai</code>)</strong></summary>
-
-<br />
-
-1. Go to **claude.ai** -> **Settings** -> **Connectors** -> **Add custom connector**.
-2. Set **Name** to `FxckMcp`.
-3. Paste your **MCP URL** into the URL box.
-4. Leave OAuth Client ID / Secret blank (authentication is already handled via the token in the URL or automatic OAuth 2.1 discovery) and click **Add**.
-5. Open a new chat and say: *"List the files in my current project folder."*
-
-</details>
-
-<details>
-<summary><strong>🟢 2. ChatGPT (<code>chatgpt.com</code>)</strong></summary>
-
-<br />
-
-1. Go to **chatgpt.com** -> **Settings** -> **Connectors** (enable **Developer Mode** if shown).
-2. Click **Create** / **Add MCP Server** and name it `FxckMcp`.
-3. Paste your **MCP URL**.
-4. Choose **No Auth** (token is in the URL) or **OAuth** (FxckMcp implements full OAuth 2.1 + PKCE dynamic client registration automatically).
-5. Enable `FxckMcp` in a chat and ask ChatGPT to inspect your repo.
-
-</details>
-
-<details>
-<summary><strong>🔵 3. Gemini Web</strong></summary>
-
-<br />
-
-1. Open your Gemini MCP connector settings and click **Add MCP Server**.
-2. Paste your **MCP URL**.
-3. Keep **Auto-Approve Hints** enabled in the FxckMcp dashboard so Gemini can chain read/edit/test calls smoothly without stalling on repetitive confirmation prompts.
-4. FxckMcp automatically caps shell commands at **55 seconds** and gzip-compresses responses so Gemini never hits its 60-second `DEADLINE_EXCEEDED` timeout.
-
-</details>
+1. **3-Step Setup Progress Strip** — Instantly shows whether your Local Server, HTTPS Tunnel, and AI Connection are green.
+2. **Connect Your AI Wizard** — One-click copy for Primary MCP URL, OAuth 2.1 URL, Legacy SSE URL, Localhost URL, plus interactive tabs for **Claude Web**, **ChatGPT**, **Gemini / CLI**, and **Tailscale Setup**, and a one-click Tunnel Mode switcher.
+3. **Security Presets & Active Folder** — Switch between **Safe Read-Only**, **Jailed Coding**, and **Full PC Mode** in one click, toggle individual guardrails, or pick a new folder with your native OS folder picker.
+4. **Live Activity & Health Monitor** — Real-time requests/min, p50/p95 latency, gzip bandwidth savings, recent tool calls, active background jobs (with Stop buttons), and 24x7 auto-start status.
+5. **Searchable MCP Tools & System Diagnostics** — Live search and filter all 27 tools (`All`, `Active`, `Read`, `Write`, `Shell`, `Blocked`) plus a one-click **Run Diagnostics** health check for Node.js, Tailscale, Git, Folder Jail, and Auto-Start.
 
 ---
 
 ## 24x7 Headless Auto-Start (Set & Forget)
 
-Want your PC available to Claude, ChatGPT, or Gemini 24x7 — even after a Windows/macOS/Linux reboot — with **zero terminal windows**?
+Want your PC available to ChatGPT, Claude, or Gemini 24x7 — even after a Windows, macOS, or Linux reboot — with **zero terminal windows**?
 
 ```bash
 # Install 24x7 headless startup (uses Tailscale Funnel by default)
@@ -234,9 +286,10 @@ Switch security posture with one click in the dark-mode dashboard (or via CLI fl
 <br />
 
 - **Loopback-Only Dashboard:** `/` and `/api/*` reject any request with tunnel/proxy headers (`X-Forwarded-For`, `CF-Ray`, `Tailscale-User-Login`) and require a per-process 256-bit `x-fxckmcp-admin` secret.
+- **Strict Nonce CSP:** The dashboard enforces a per-request cryptographic nonce CSP with zero inline event handlers and zero external scripts/fonts.
 - **Symlink & Null-Byte Jail:** `resolveInProject()` resolves real paths and blocks `../`, absolute escapes, symlinks pointing outside the project, and null bytes.
-- **Git Internal Write Guard:** When shell is disabled, writes to `.git/config`, `.git/hooks/*`, and `.gitmodules` are blocked to prevent command-execution smuggling.
-- **SSRF Protection:** `fetch_url` only allows `https://` and blocks localhost, private RFC1918 IPv4, link-local (`169.254.x.x`), and private IPv6 after DNS resolution.
+- **Git Internal Write Guard:** When shell is disabled, writes to `.git/*`, `.gitmodules`, and `.gitattributes` (case-insensitive across all platforms) are blocked to prevent command-execution smuggling.
+- **SSRF Protection:** `fetch_url` only allows `https://` and blocks localhost, private RFC1918 IPv4, Tailscale CGNAT, link-local (`169.254.x.x`), and private IPv6 after DNS resolution.
 - **Browser Hardening:** Blocks Private Network Access (PNA) preflights, DNS-rebinding `Host` headers, and cross-site loopback POSTs.
 
 </details>
@@ -317,22 +370,9 @@ node fxckmcp.js uninstall-autostart           # Remove 24x7 headless boot servic
 
 ---
 
-## Comparison: FxckMcp vs. CLI & IDE Agents
-
-| Capability | **FxckMcp** | Claude Code / Codex CLI | Antigravity / AI IDEs |
-| :--- | :---: | :---: | :---: |
-| Works in **Claude Web, ChatGPT & Gemini Web** | **Yes (all 3)** | Single vendor only | IDE-locked |
-| Uses your existing browser AI plan (no extra API bills) | **Yes** | Often needs API credits / separate tier | Separate subscription |
-| Zero dependencies / no heavy install | **Yes (pure Node.js)** | Heavy CLI / runtime | Full desktop IDE |
-| Built-in dark-mode visual security presets | **Yes** | Terminal flags | IDE settings |
-| 24x7 headless boot daemon + watchdog | **Yes** | Manual | Manual |
-| Remote access from phone/tablet browser | **Yes (via Funnel)** | No (local terminal) | No (local desktop) |
-
----
-
 ## Stress-Test & Compression Benchmarks
 
-Verified via `npm test` (`node test/stress_test.js`) covering 25 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, CLI, and high-concurrency stress tests:
+Verified via `npm test` (`node test/stress_test.js`) covering 26 end-to-end functional, security, OAuth 2.1 + PKCE, SSE, CLI, diagnostics, and high-concurrency stress tests:
 
 <p align="center">
   <img src="docs/benchmarks.svg" alt="FxckMcp Stress-Test Benchmarks" width="100%" />
@@ -340,7 +380,7 @@ Verified via `npm test` (`node test/stress_test.js`) covering 25 end-to-end func
 
 | Metric | Measured Result |
 | :--- | :--- |
-| **Test Suite** | **25 / 25 passed (0 errors)** |
+| **Test Suite** | **26 / 26 passed (0 errors)** |
 | **Concurrency** | **20 parallel workers** (120 MCP calls) + **12 concurrent SSE streams** |
 | **Throughput** | **1,791 req/s** |
 | **Latency** | **11 ms p50** / **16 ms p95** / **16 ms p99** |
@@ -363,7 +403,7 @@ No. The dashboard (`/`) and all `/api/*` endpoints strictly reject any request t
 </details>
 
 <details>
-<summary><strong>Where is my token stored?</strong></summary>
+<summary><strong>Where is my secret token stored?</strong></summary>
 
 In `~/.fxckmcp/token` (with `0600` permissions). Pass `--rotate-token` anytime to invalidate the old token and generate a new one.
 </details>

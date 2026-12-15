@@ -5,8 +5,8 @@
 
 ## Repository Layout
 - `fxckmcp.js` — CLI entrypoint & launcher (`fxckmcp [folder]`, `doctor`, `status`, `url`, `tools`, `logs`, `install-autostart`, `uninstall-autostart`).
-- `server.js` — Hardened HTTP/MCP server, 27 built-in tools, folder jail, SSRF guard, OAuth 2.1 + PKCE, gzip compression, rotating logs, Tailscale Funnel & Cloudflare Quick Tunnel manager.
-- `dashboard.js` — Embedded dark-mode HTML/CSS/JS web dashboard (loopback-only).
+- `server.js` — Hardened HTTP/MCP server, 27 built-in tools, folder jail, SSRF guard, OAuth 2.1 + PKCE, gzip compression, rotating logs, `/api/diagnostics`, Tailscale Funnel & Cloudflare Quick Tunnel manager.
+- `dashboard.js` — Embedded dark-mode HTML/CSS/JS web dashboard (loopback-only, strict nonce CSP, 3-step onboarding strip, Connect Your AI wizard for Claude Web / ChatGPT / Gemini Web & Stitch / Tailscale Funnel, category-filterable MCP tools, and one-click diagnostics).
 - `scripts/` — Windows `.bat`, PowerShell 24x7 watchdog (`fxckmcp-watchdog.ps1`), and silent `.vbs` launcher.
 - `install.ps1` / `install.sh` — One-line installers for Windows and macOS/Linux.
 - `test/stress_test.js` — End-to-end functional, security, OAuth, SSE, and high-concurrency stress-test suite.

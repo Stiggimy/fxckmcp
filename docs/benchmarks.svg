@@ -44,7 +44,7 @@
     <circle cx="306" cy="22" r="4" fill="#22d3ee" class="p"/>
     <text x="318" y="26" class="mono" font-size="11" font-weight="700" fill="#67e8f9">RELIABILITY</text>
     <text x="304" y="60" class="mono" font-size="28" font-weight="900" fill="#f8fafc">100% Pass</text>
-    <text x="304" y="80" class="sans" font-size="11.5" fill="#94a3b8">17/17 tests · 0 errors</text>
+    <text x="304" y="80" class="sans" font-size="11.5" fill="#94a3b8">26/26 tests · 0 errors</text>
 
     <rect x="572" y="0" width="268" height="92" rx="12" fill="#0d1424" stroke="#a855f7" stroke-opacity="0.55"/>
     <circle cx="592" cy="22" r="4" fill="#c084fc" class="p"/>

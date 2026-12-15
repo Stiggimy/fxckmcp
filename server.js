@@ -365,8 +365,7 @@ function resolveInProject(p) {
 function assertNotGitInternal(abs) {
   if (!DISABLE_SHELL) return;
   const resolved = realpathPreservingTail(abs);
-  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
-  const segments = resolved.split(/[\\/]+/).filter(Boolean).map((s) => (caseInsensitive ? s.toLowerCase() : s));
+  const segments = resolved.split(/[\\/]+/).filter(Boolean).map((s) => s.replace(/[. ]+$/, '').toLowerCase());
   if (segments.some((s) => s === '.git' || s === '.gitmodules' || s === '.gitattributes')) {
     throw new Error('Writing git internals is blocked while shell is disabled');
   }
@@ -1442,6 +1441,10 @@ function dashboardData() {
   return {
     status: 'online',
     version: VERSION,
+    port: PORT,
+    platform: process.platform,
+    nodeVersion: process.versions.node,
+    pid: process.pid,
     project: projectRoot,
     recentProjects,
     readOnly: READ_ONLY,
@@ -1463,7 +1466,10 @@ function dashboardData() {
     tunnelMode,
     tunnelError: tunnelError || null,
     mcpUrl: publicUrl ? `${publicUrl}/mcp/${TOKEN}` : null,
+    oauthUrl: publicUrl ? `${publicUrl}/mcp` : null,
+    sseUrl: publicUrl ? `${publicUrl}/sse?token=${TOKEN}` : null,
     localMcpUrl: `http://127.0.0.1:${PORT}/mcp/${TOKEN}`,
+    localOauthUrl: `http://127.0.0.1:${PORT}/mcp`,
     dashboardUrl: `http://127.0.0.1:${PORT}/`,
     recentCalls
   };
@@ -1860,6 +1866,33 @@ const server = http.createServer(async (req, res) => {
         };
       });
       return sendJson(res, 200, { count: items.length, readOnly: READ_ONLY, disableShell: DISABLE_SHELL, skipJail: SKIP_JAIL, tools: items });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/diagnostics') {
+      const checkBin = (bin, binArgs) => {
+        try {
+          const r = spawnSync(bin, binArgs, { encoding: 'utf8', timeout: 4000, windowsHide: true });
+          if (r.error || r.status !== 0) return { ok: false, detail: 'Not installed or not in PATH' };
+          return { ok: true, detail: String(r.stdout || r.stderr || '').trim().split(/\r?\n/)[0] || 'Available' };
+        } catch {
+          return { ok: false, detail: 'Not available' };
+        }
+      };
+      const gitCheck = checkBin('git', ['--version']);
+      const tsCheck = checkBin('tailscale', ['version']);
+      const cfBin = cloudflaredPath();
+      const cfInstalled = fs.existsSync(cfBin);
+      const checks = [
+        { id: 'node', label: 'Node.js Runtime', status: Number(process.versions.node.split('.')[0]) >= 18 ? 'pass' : 'fail', detail: `v${process.versions.node} (${process.platform}/${process.arch})` },
+        { id: 'server', label: 'Loopback Server', status: 'pass', detail: `127.0.0.1:${PORT} (PID ${process.pid}, uptime ${Math.floor((Date.now() - startedAt) / 1000)}s)` },
+        { id: 'tunnel', label: 'Remote HTTPS Tunnel', status: publicUrl ? 'pass' : (tunnelMode === 'none' ? 'info' : 'warn'), detail: publicUrl ? `${tunnelMode} active (${publicUrl})` : (tunnelMode === 'none' ? 'Localhost only (switch to Tailscale Funnel for web AIs)' : (tunnelError || `Starting ${tunnelMode}...`)) },
+        { id: 'tailscale', label: 'Tailscale CLI', status: tsCheck.ok ? 'pass' : 'warn', detail: tsCheck.ok ? tsCheck.detail : 'Not found — install from tailscale.com/download for a permanent URL' },
+        { id: 'cloudflared', label: 'Cloudflare Tunnel Binary', status: cfInstalled ? 'pass' : 'info', detail: cfInstalled ? 'Cached locally' : 'Auto-downloads on first Cloudflare Quick launch' },
+        { id: 'git', label: 'Git CLI (for Git Tools)', status: gitCheck.ok ? 'pass' : 'warn', detail: gitCheck.detail },
+        { id: 'jail', label: 'Folder Jail Security', status: SKIP_JAIL ? 'warn' : 'pass', detail: SKIP_JAIL ? 'Disabled (Full PC Mode)' : `Enforced on ${projectRoot}` },
+        { id: 'shell', label: 'Shell Execution', status: DISABLE_SHELL ? 'pass' : 'info', detail: DISABLE_SHELL ? 'OFF (Safe default)' : 'ON (55s timeout cap active)' },
+        { id: 'autostart', label: '24x7 Auto-Start Service', status: isAutostartInstalled() ? 'pass' : 'info', detail: isAutostartInstalled() ? 'Installed for boot startup' : 'Not installed (optional — run install-autostart)' }
+      ];
+      return sendJson(res, 200, { ok: true, timestamp: new Date().toISOString(), checks });
     }
     if (req.method === 'POST' && url.pathname === '/api/set-project') {
       const { path: p } = await readJsonBody(req);

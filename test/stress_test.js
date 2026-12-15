@@ -757,6 +757,20 @@ async function main() {
       assert(apiTools.json.count >= 26 && Array.isArray(apiTools.json.tools));
     });
 
+    await test('Dashboard /api/diagnostics & enriched URLs are loopback-only and return structured checks', async () => {
+      assert.strictEqual((await req('GET', '/api/diagnostics')).status, 401);
+      assert.strictEqual((await req('GET', '/api/diagnostics', { headers: { 'x-fxckmcp-admin': adminSecret, 'X-Forwarded-For': '1.2.3.4' } })).status, 404);
+      const diag = await req('GET', '/api/diagnostics', { headers: { 'x-fxckmcp-admin': adminSecret } });
+      assert.strictEqual(diag.status, 200);
+      assert.strictEqual(diag.json.ok, true);
+      assert(Array.isArray(diag.json.checks) && diag.json.checks.length >= 8, 'Expected >=8 diagnostic checks');
+      assert(diag.json.checks.some((c) => c.id === 'node' && c.status === 'pass'));
+      const dash = await req('GET', '/api/dashboard', { headers: { 'x-fxckmcp-admin': adminSecret } });
+      assert.strictEqual(dash.status, 200);
+      assert.strictEqual(dash.json.port, PORT);
+      assert.strictEqual(dash.json.localOauthUrl, `http://127.0.0.1:${PORT}/mcp`);
+    });
+
     await test(`High-concurrency stress test (${bench.sseStreams} SSE streams + ${bench.totalRequests} parallel MCP calls)`, async () => {
       const sseClients = [];
       for (let i = 0; i < bench.sseStreams; i++) {
