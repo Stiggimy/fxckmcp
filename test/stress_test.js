@@ -653,6 +653,12 @@ async function main() {
       const consentPage = await req('GET', authUrl);
       assert.strictEqual(consentPage.status, 200);
       assert.strictEqual(consentPage.headers['x-frame-options'], 'DENY');
+      // form-action must allow the validated redirect_uri origin, or Chrome
+      // blocks the consent form's 302 back to the OAuth client (issue #1)
+      assert(
+        (consentPage.headers['content-security-policy'] || '').includes("form-action 'self' https://claude.ai"),
+        'Consent CSP form-action must include the redirect_uri origin'
+      );
       const nonceMatch = consentPage.text.match(/name="nonce" value="([0-9a-f]+)"/);
       assert(nonceMatch, 'Consent page missing CSRF nonce');
 
