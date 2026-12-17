@@ -24,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
-let VERSION = '2.0.1';
+let VERSION = '2.0.2';
 try {
   VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || VERSION;
 } catch {}

@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.0.2] — 2026-12-17
+
+Patch release fixing Chrome/Chromium Content Security Policy (`form-action`) blocking OAuth consent redirects when connecting Claude Web, ChatGPT, and other browser MCP clients.
+
+### Fixed
+- **OAuth consent `form-action` CSP redirect in Chrome/Chromium (`server.js`, `test/stress_test.js` — PR #2 by @kanalia7355, fixes #1):** Included the validated `redirect_uri` origin in the `/oauth/authorize` consent page's `Content-Security-Policy: form-action 'self' <origin>` header (strictly gated behind `validRedirectUri()`). Chromium enforces `form-action` across `302` form submission redirects, which previously blocked clicking **Approve** in Chrome and Brave when connecting browser MCP clients over Tailscale Funnel or Cloudflare Tunnel. Added a regression test in `test/stress_test.js` verifying the consent page CSP header allows the validated redirect origin.
+  - Thanks to **@DaveidWeba** for reporting (#1), **@cross-star97** for reproducing, **@kanalia7355** for the clean fix & regression test (#2), and **@Mofi317** for verifying live on Chrome/Brave over Cloudflare Tunnel.
+
+---
+
 ## [2.0.1] — 2026-12-15
 
 Patch release fixing Windows PowerShell 5.1 installer compatibility, Windows drive-root autostart escaping, and local-time rendering across the dashboard and MCP Apps.

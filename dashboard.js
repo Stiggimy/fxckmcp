@@ -430,7 +430,7 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
     <div class="brand">
       <div class="logo" aria-hidden="true">FX</div>
       <div>
-        <h1>FxckMcp <span id="ver" class="ver">v2.0.1</span></h1>
+        <h1>FxckMcp <span id="ver" class="ver">v2.0.2</span></h1>
         <div class="sub">Rust-Accelerated Local PC Bridge for Claude Web, ChatGPT, Gemini Web &amp; Local AI Clients &bull; Loopback-Only Control Plane</div>
       </div>
     </div>
